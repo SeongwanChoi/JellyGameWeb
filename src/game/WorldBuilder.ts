@@ -89,49 +89,34 @@ export function buildWorld(
   const puddings: PuddingInstance[] = [];
   const chocolateZones: ChocolateZone[] = [];
 
-  // Shared materials using extracted Unity textures
-  const cookieMat = new THREE.MeshStandardMaterial({
+  // Shared materials using extracted Unity textures (lightweight Lambert/Phong for integrated GPUs)
+  const cookieMat = new THREE.MeshLambertMaterial({
     map: assets.textures.cookie_albedo,
-    normalMap: assets.textures.cookie_normal,
-    roughness: 0.72,
-    metalness: 0.05,
   });
 
-  const mapObjMat = new THREE.MeshStandardMaterial({
+  const mapObjMat = new THREE.MeshLambertMaterial({
     map: assets.textures.map_objects_albedo,
-    normalMap: assets.textures.map_objects_normal,
-    roughness: 0.52,
-    metalness: 0.08,
   });
 
   const puddingMat = new THREE.MeshPhongMaterial({
     map: assets.textures.pudding_albedo,
-    normalMap: assets.textures.pudding_normal,
     specular: new THREE.Color(0xfff0d0),
     shininess: 90,
   });
 
-  const scaleMat = new THREE.MeshStandardMaterial({
+  const scaleMat = new THREE.MeshLambertMaterial({
     map: assets.textures.scale_albedo,
-    normalMap: assets.textures.scale_normal,
     emissive: new THREE.Color(0xffffff),
     emissiveMap: assets.textures.scale_emission,
     emissiveIntensity: 0.85,
-    roughness: 0.35,
-    metalness: 0.25,
   });
 
-  const machineMat = new THREE.MeshStandardMaterial({
+  const machineMat = new THREE.MeshLambertMaterial({
     map: assets.textures.machine_albedo,
-    normalMap: assets.textures.machine_normal,
-    roughness: 0.3,
-    metalness: 0.35,
   });
 
-  const mnmMat = new THREE.MeshStandardMaterial({
+  const mnmMat = new THREE.MeshLambertMaterial({
     map: assets.textures.mnm_albedo,
-    roughness: 0.28,
-    metalness: 0.1,
   });
 
   const milkMat = new THREE.MeshPhongMaterial({
@@ -219,7 +204,7 @@ export function buildWorld(
     if ((obj as THREE.Mesh).isMesh) {
       const mesh = obj as THREE.Mesh;
       mesh.material = scaleMat;
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       if (mesh.name.includes('002')) {
         scaleTopMesh = mesh;
@@ -243,11 +228,10 @@ export function buildWorld(
   const arrowMesh = cloneModel(assets.models.arrow);
   arrowMesh.scale.setScalar(0.07);
   arrowMesh.position.set(scaleCenter.x, scaleBox.max.y + 4, scaleCenter.z);
-  const arrowMat = new THREE.MeshStandardMaterial({
+  const arrowMat = new THREE.MeshLambertMaterial({
     color: 0xffd166,
     emissive: 0xff9f1c,
     emissiveIntensity: 0.7,
-    roughness: 0.25,
   });
   arrowMesh.traverse((o) => {
     if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = arrowMat;
@@ -330,7 +314,7 @@ export function buildWorld(
           mesh.receiveShadow = false;
         } else {
           mesh.material = machineMat;
-          mesh.castShadow = true;
+          mesh.castShadow = false;
           mesh.receiveShadow = true;
         }
         if (mesh.name === '실린더002' || mesh.name === '실린더004') {
@@ -385,7 +369,7 @@ export function buildWorld(
       if ((o as THREE.Mesh).isMesh) {
         const mesh = o as THREE.Mesh;
         mesh.material = milkMat;
-        mesh.castShadow = true;
+        mesh.castShadow = false;
         mesh.receiveShadow = true;
       }
     });
@@ -418,10 +402,8 @@ export function buildWorld(
         : pr.kind === 'chocoball'
           ? mnmMat
           : pr.kind === 'candy'
-            ? new THREE.MeshStandardMaterial({
+            ? new THREE.MeshLambertMaterial({
                 color: CANDY_COLORS[idx % CANDY_COLORS.length],
-                roughness: 0.25,
-                metalness: 0.05,
               })
             : mapObjMat;
 
@@ -442,12 +424,6 @@ export function buildWorld(
     pBox.getCenter(pCenter);
     const pSize = new THREE.Vector3();
     pBox.getSize(pSize);
-
-    if (pSize.y >= 6) {
-      propGroup.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true;
-      });
-    }
 
     if (isPudding) {
       puddings.push({

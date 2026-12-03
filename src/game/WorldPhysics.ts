@@ -27,9 +27,21 @@ export class WorldPhysics {
   private world: BuiltWorld;
   private grid = new Map<string, WalkableEntry[]>();
 
+  readonly frameStats = {
+    groundQueries: 0,
+    flatFastHits: 0,
+    slopeRaycasts: 0,
+  };
+
   constructor(world: BuiltWorld) {
     this.world = world;
     this.buildSpatialGrid();
+  }
+
+  resetFrameStats(): void {
+    this.frameStats.groundQueries = 0;
+    this.frameStats.flatFastHits = 0;
+    this.frameStats.slopeRaycasts = 0;
   }
 
   private buildSpatialGrid(): void {
@@ -94,6 +106,7 @@ export class WorldPhysics {
   }
 
   sampleGround(x: number, y: number, z: number, maxStepUp = 4.0): GroundResult {
+    this.frameStats.groundQueries++;
     const cx = Math.floor(x / CELL_SIZE);
     const cz = Math.floor(z / CELL_SIZE);
     const entries = this.grid.get(`${cx},${cz}`);
@@ -118,8 +131,10 @@ export class WorldPhysics {
         if (entry.maxY <= ceiling && entry.maxY > bestY) {
           bestY = entry.maxY;
           found = true;
+          this.frameStats.flatFastHits++;
         }
       } else {
+        this.frameStats.slopeRaycasts++;
         this.rayOrigin.set(x, ceiling, z);
         this.raycaster.set(this.rayOrigin, this.downDir);
         const hits = this.raycaster.intersectObject(entry.mesh, false);

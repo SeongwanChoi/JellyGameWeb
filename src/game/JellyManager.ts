@@ -54,6 +54,14 @@ export class JellyManager {
   private readonly _toTarget = new THREE.Vector3();
   private readonly _toGoal = new THREE.Vector3();
 
+  distanceCullingEnabled = true;
+  readonly cullingStats = {
+    total: 0,
+    visible: 0,
+    distanceCulled: 0,
+    animActive: 0,
+  };
+
   constructor(
     scene: THREE.Scene,
     assets: LoadedAssets,
@@ -201,7 +209,7 @@ export class JellyManager {
     this.spawnInitialJellies(level);
   }
 
-  update(dt: number, elapsed: number, player: Player): void {
+  update(dt: number, elapsed: number, player: Player, orthoSize = 9): void {
     if (dt <= 0) return;
 
     const playerPos = player.root.position;
@@ -253,17 +261,29 @@ export class JellyManager {
       }
     }
 
-    // 3. Update every jelly (AI + JellyColliderAbsorb) with distance culling
-    const cullSq = 110 * 110;
-    const animSq = 85 * 85;
-    const bobSq = 70 * 70;
+    // 3. Update every jelly (AI + JellyColliderAbsorb) with camera-aware distance culling
+    const cullRadius = Math.max(55, orthoSize * 3.4);
+    const animRadius = Math.max(45, orthoSize * 2.8);
+    const bobRadius = Math.max(40, orthoSize * 2.4);
+    const cullSq = cullRadius * cullRadius;
+    const animSq = animRadius * animRadius;
+    const bobSq = bobRadius * bobRadius;
+
+    this.cullingStats.total = this.jellies.length;
+    this.cullingStats.visible = 0;
+    this.cullingStats.distanceCulled = 0;
+    this.cullingStats.animActive = 0;
 
     for (let i = this.jellies.length - 1; i >= 0; i--) {
       const j = this.jellies[i];
 
       if (j.absorbing) {
         j.group.visible = true;
-        j.mixer?.update(dt);
+        this.cullingStats.visible++;
+        if (j.mixer) {
+          j.mixer.update(dt);
+          this.cullingStats.animActive++;
+        }
         j.absorbTimer += dt;
         const toTarget = this._toTarget.copy(absorbCenter).sub(j.pos);
         const dist = toTarget.length();
@@ -289,14 +309,17 @@ export class JellyManager {
       const dz = j.pos.z - playerPos.z;
       const distSq = dx * dx + dz * dz;
 
-      if (distSq > cullSq) {
+      if (this.distanceCullingEnabled && distSq > cullSq) {
         j.group.visible = false;
+        this.cullingStats.distanceCulled++;
         continue;
       }
       j.group.visible = true;
+      this.cullingStats.visible++;
 
-      if (distSq < animSq) {
-        j.mixer?.update(dt);
+      if (j.mixer && (!this.distanceCullingEnabled || distSq < animSq)) {
+        j.mixer.update(dt);
+        this.cullingStats.animActive++;
       }
 
       // Check collision/proximity with player to initiate absorb
@@ -311,7 +334,7 @@ export class JellyManager {
 
       // Idle cute jelly bobbing for nonai
       if (j.aiType === 'nonai') {
-        if (distSq < bobSq) {
+        if (!this.distanceCullingEnabled || distSq < bobSq) {
           const bob = 1 + Math.sin(elapsed * 3.5 + j.bobPhase) * 0.06;
           j.group.scale.set(1 / Math.sqrt(bob), bob, 1 / Math.sqrt(bob));
         }

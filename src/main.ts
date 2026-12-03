@@ -38,6 +38,9 @@ const ui = new GameUI(app, audio, {
   onToggleMinimap: () => {
     return engine ? engine.toggleMinimapSize() : false;
   },
+  onToggleProfiler: () => {
+    return engine ? engine.toggleProfiler() : false;
+  },
 });
 
 async function enterGame(): Promise<void> {
@@ -56,6 +59,7 @@ async function enterGame(): Promise<void> {
       engine = new GameEngine(
         ui.canvasContainer,
         ui.minimapCanvas,
+        ui.profilerContainer,
         cachedAssets,
         audio,
         {

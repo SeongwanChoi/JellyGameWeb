@@ -7,6 +7,7 @@ import { DataManager } from './DataManager';
 import { JellyManager } from './JellyManager';
 import { MinimapRenderer } from './MinimapRenderer';
 import { Player } from './Player';
+import { Profiler } from './Profiler';
 import type { LevelData } from './types';
 import type { BuiltWorld } from './WorldBuilder';
 import { buildWorld } from './WorldBuilder';
@@ -33,11 +34,13 @@ export class GameEngine {
   private player: Player;
   private jellyManager: JellyManager;
   private minimap: MinimapRenderer;
+  private profiler: Profiler;
   private callbacks: EngineCallbacks;
   private levelData: LevelData;
 
   private rafId = 0;
   private lastTime = 0;
+  private lastPerfNow = performance.now();
   private elapsed = 0;
   private paused = true;
   private failWaitTimer = -1;
@@ -48,6 +51,7 @@ export class GameEngine {
   constructor(
     container: HTMLElement,
     minimapCanvas: HTMLCanvasElement,
+    profilerContainer: HTMLElement,
     assets: LoadedAssets,
     audio: AudioManager,
     callbacks: EngineCallbacks
@@ -60,14 +64,11 @@ export class GameEngine {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.shadowMap.enabled = false;
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMapping = THREE.NoToneMapping;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -80,8 +81,8 @@ export class GameEngine {
 
     const dir = new THREE.DirectionalLight(0xfff4e0, 2.0);
     dir.position.copy(this.dirOffset);
-    dir.castShadow = true;
-    dir.shadow.mapSize.set(1024, 1024);
+    dir.castShadow = false;
+    dir.shadow.mapSize.set(512, 512);
     dir.shadow.camera.near = 10;
     dir.shadow.camera.far = 320;
     const d = 75;
@@ -95,6 +96,7 @@ export class GameEngine {
     this.dirLight = dir;
 
     this.cameraCtrl = new CameraController(w / Math.max(1, h));
+    this.applyRenderSize();
     this.world = buildWorld(this.scene, assets, this.levelData);
     this.physics = new WorldPhysics(this.world);
 
@@ -124,17 +126,41 @@ export class GameEngine {
     );
 
     this.minimap = new MinimapRenderer(minimapCanvas);
+    this.profiler = new Profiler(
+      profilerContainer,
+      this.renderer,
+      this.scene,
+      this.cameraCtrl.camera,
+      this.dirLight,
+      (enabled) => {
+        this.jellyManager.distanceCullingEnabled = enabled;
+      }
+    );
 
     window.addEventListener('resize', this.onResize);
     this.lastTime = performance.now();
+    this.lastPerfNow = this.lastTime;
     this.loop(this.lastTime);
   }
 
-  private onResize = (): void => {
+  private applyRenderSize(): void {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    this.renderer.setSize(w, h);
+    const maxPixels = 1280 * 720;
+    const scale = Math.min(1, Math.sqrt(maxPixels / Math.max(1, w * h)));
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(
+      Math.max(1, Math.round(w * scale)),
+      Math.max(1, Math.round(h * scale)),
+      false
+    );
+    this.renderer.domElement.style.width = `${w}px`;
+    this.renderer.domElement.style.height = `${h}px`;
     this.cameraCtrl.updateAspect(w / Math.max(1, h));
+  }
+
+  private onResize = (): void => {
+    this.applyRenderSize();
   };
 
   setPaused(paused: boolean): void {
@@ -146,6 +172,16 @@ export class GameEngine {
 
   toggleMinimapSize(): boolean {
     return this.minimap.toggleSize();
+  }
+
+  toggleProfiler(): boolean {
+    const next = !this.profiler.isVisible();
+    this.profiler.setVisible(next);
+    return next;
+  }
+
+  setProfilerVisible(visible: boolean): void {
+    this.profiler.setVisible(visible);
   }
 
   startNewGame(): void {
@@ -203,11 +239,20 @@ export class GameEngine {
   private loop = (now: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
 
+    const perfStart = performance.now();
+    const totalFrameMs = Math.max(0.1, perfStart - this.lastPerfNow);
+    this.lastPerfNow = perfStart;
+
     const rawDt = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
+    this.physics.resetFrameStats();
+
     const dt =
       this.paused || this.data.isCleared || this.data.isGameFailed ? 0 : rawDt;
+
+    let worldMs = 0;
+    let jellyMs = 0;
 
     if (dt > 0) {
       this.elapsed += dt;
@@ -228,9 +273,14 @@ export class GameEngine {
         this.failWaitTimer = 1.6;
       }
 
+      const tWorld0 = performance.now();
       this.world.update(dt, this.elapsed);
-      this.jellyManager.update(dt, this.elapsed, this.player);
       this.updateScaleJudge(dt);
+      const tWorld1 = performance.now();
+      worldMs = tWorld1 - tWorld0;
+
+      this.jellyManager.update(dt, this.elapsed, this.player, this.cameraCtrl.getCurrentOrthoSize());
+      jellyMs = performance.now() - tWorld1;
     }
 
     if (this.failWaitTimer > 0) {
@@ -241,23 +291,52 @@ export class GameEngine {
       }
     }
 
+    const tPlayer0 = performance.now();
     this.player.update(dt, rawDt, this.elapsed);
 
-    // Keep shadow frustum centered on player
-    this.dirLight.target.position.copy(this.player.root.position);
-    this.dirLight.position.copy(this.player.root.position).add(this.dirOffset);
+    // Keep shadow frustum centered on player only when real-time shadows are enabled
+    if (this.dirLight.castShadow) {
+      this.dirLight.target.position.copy(this.player.root.position);
+      this.dirLight.position.copy(this.player.root.position).add(this.dirOffset);
+    }
 
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.cameraCtrl.update(this.player.root.position, rawDt, w / Math.max(1, h));
+    const tRender0 = performance.now();
+    const playerMs = tRender0 - tPlayer0;
 
+    this.profiler.beginGpuQuery();
     this.renderer.render(this.scene, this.cameraCtrl.camera);
+    this.profiler.endGpuQuery();
+    const tUi0 = performance.now();
+    const renderMs = tUi0 - tRender0;
 
     this.minimapTimer += rawDt;
     if (this.minimapTimer >= 0.08) {
       this.minimapTimer = 0;
       this.minimap.render(this.world, this.player, this.jellyManager, this.data, this.elapsed);
     }
+    const uiMs = performance.now() - tUi0;
+
+    this.profiler.endFrame(
+      {
+        worldMs,
+        jellyMs,
+        playerMs,
+        renderMs,
+        uiMs,
+        totalFrameMs,
+        groundQueries: this.physics.frameStats.groundQueries,
+        flatFastHits: this.physics.frameStats.flatFastHits,
+        slopeRaycasts: this.physics.frameStats.slopeRaycasts,
+        jellyTotal: this.jellyManager.cullingStats.total,
+        jellyVisible: this.jellyManager.cullingStats.visible,
+        jellyDistanceCulled: this.jellyManager.cullingStats.distanceCulled,
+        jellyAnimActive: this.jellyManager.cullingStats.animActive,
+      },
+      tUi0
+    );
   };
 
   dispose(): void {

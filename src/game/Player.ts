@@ -85,12 +85,18 @@ export class Player {
   private readonly _scratchColor = new THREE.Color();
   private readonly _whiteColor = new THREE.Color(1, 1, 1);
 
+  private scene: THREE.Scene;
   private data: DataManager;
   private audio: AudioManager;
   private cameraCtrl: CameraController;
   private physics: WorldPhysics;
   private world: BuiltWorld;
   private callbacks: PlayerCallbacks;
+
+  private blobShadow: THREE.Mesh;
+  private blobShadowMat: THREE.MeshBasicMaterial;
+  private blobShadowTex: THREE.CanvasTexture;
+  private lastGroundY = 0;
 
   private modelMinY = 0;
   private modelBaseHeight = 1.76;
@@ -106,6 +112,7 @@ export class Player {
     world: BuiltWorld,
     callbacks: PlayerCallbacks
   ) {
+    this.scene = scene;
     this.data = data;
     this.audio = audio;
     this.cameraCtrl = cameraCtrl;
@@ -121,8 +128,8 @@ export class Player {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.material = this.material;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
       }
     });
 
@@ -136,6 +143,32 @@ export class Player {
     this.visualPivot.add(this.model);
     this.root.add(this.visualPivot);
     scene.add(this.root);
+
+    // Lightweight procedural Blob Shadow (1 quad/circle, no shadow map pass needed)
+    const shadowCanvas = document.createElement('canvas');
+    shadowCanvas.width = 64;
+    shadowCanvas.height = 64;
+    const sCtx = shadowCanvas.getContext('2d')!;
+    const grad = sCtx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(35, 16, 8, 0.72)');
+    grad.addColorStop(0.65, 'rgba(35, 16, 8, 0.30)');
+    grad.addColorStop(1, 'rgba(35, 16, 8, 0)');
+    sCtx.fillStyle = grad;
+    sCtx.fillRect(0, 0, 64, 64);
+
+    this.blobShadowTex = new THREE.CanvasTexture(shadowCanvas);
+    this.blobShadowMat = new THREE.MeshBasicMaterial({
+      map: this.blobShadowTex,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const shadowGeo = new THREE.CircleGeometry(1.0, 16);
+    shadowGeo.rotateX(-Math.PI / 2);
+    this.blobShadow = new THREE.Mesh(shadowGeo, this.blobShadowMat);
+    this.blobShadow.renderOrder = 1;
+    this.blobShadow.frustumCulled = false;
+    scene.add(this.blobShadow);
 
     // Animations
     this.mixer = new THREE.AnimationMixer(this.model);
@@ -211,6 +244,19 @@ export class Player {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     this.audio.stopWalking();
+    this.scene.remove(this.blobShadow);
+    this.blobShadow.geometry.dispose();
+    this.blobShadowMat.dispose();
+    this.blobShadowTex.dispose();
+  }
+
+  private updateBlobShadow(groundY: number): void {
+    const heightAbove = Math.max(0, this.root.position.y - groundY);
+    const heightFade = Math.max(0.45, 1 - heightAbove * 0.04);
+    const r = this.currentScaleValue * 1.05 * heightFade;
+    this.blobShadow.position.set(this.root.position.x, groundY + 0.08, this.root.position.z);
+    this.blobShadow.scale.set(r, 1, r);
+    this.blobShadowMat.opacity = 0.42 * heightFade;
   }
 
   resetPositionAndState(level: LevelData): void {
@@ -218,9 +264,11 @@ export class Player {
     const safe = this.physics.sampleNearestSafePoint(rawSpawn.x, rawSpawn.z);
     this.root.position.copy(safe);
     this.root.rotation.set(0, 0, 0);
+    this.lastGroundY = safe.y;
 
     this.currentScaleValue = this.data.scalePerLevel[0];
     this.root.scale.setScalar(this.currentScaleValue);
+    this.updateBlobShadow(this.lastGroundY);
     this.moveSpeed = this.baseMoveSpeed;
     this.jumpForce = this.originalJumpForce;
     this.verticalVelocity = 0;
@@ -571,6 +619,7 @@ export class Player {
 
     if (ground.hit && this.root.position.y <= ground.y + 0.08 && this.verticalVelocity <= 0.5) {
       this.root.position.y = ground.y;
+      this.lastGroundY = ground.y;
       this.verticalVelocity = 0;
       this.isGrounded = true;
       if (!prevGrounded) {
@@ -578,8 +627,10 @@ export class Player {
       }
     } else if (chocZone && this.root.position.y <= chocZone.surfaceY - 0.8) {
       this.root.position.y = chocZone.surfaceY - 0.8;
+      this.lastGroundY = this.root.position.y;
       this.isGrounded = true;
     } else {
+      if (ground.hit) this.lastGroundY = ground.y;
       this.isGrounded = false;
     }
 
@@ -590,9 +641,12 @@ export class Player {
         this.root.position.z
       );
       this.root.position.copy(safe);
+      this.lastGroundY = safe.y;
       this.verticalVelocity = 0;
       this.isGrounded = true;
     }
+
+    this.updateBlobShadow(this.lastGroundY);
 
     // FSM Animation + Walking Audio
     if (this.isGrounded) {

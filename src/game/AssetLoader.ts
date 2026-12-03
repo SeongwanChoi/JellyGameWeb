@@ -55,16 +55,11 @@ const MODEL_NAMES = [
 
 const TEXTURE_FILES: Record<string, { path: string; srgb: boolean }> = {
   cookie_albedo: { path: '/assets/textures/cookie_albedo.png', srgb: true },
-  cookie_normal: { path: '/assets/textures/cookie_normal.png', srgb: false },
   map_objects_albedo: { path: '/assets/textures/map_objects_albedo.png', srgb: true },
-  map_objects_normal: { path: '/assets/textures/map_objects_normal.png', srgb: false },
   scale_albedo: { path: '/assets/textures/scale_albedo.png', srgb: true },
   scale_emission: { path: '/assets/textures/scale_emission.png', srgb: true },
-  scale_normal: { path: '/assets/textures/scale_normal.png', srgb: false },
   machine_albedo: { path: '/assets/textures/machine_albedo.png', srgb: true },
-  machine_normal: { path: '/assets/textures/machine_normal.png', srgb: false },
   pudding_albedo: { path: '/assets/textures/pudding_albedo.png', srgb: true },
-  pudding_normal: { path: '/assets/textures/pudding_normal.png', srgb: false },
   mnm_albedo: { path: '/assets/textures/mnm_albedo.png', srgb: true },
   sphere_candy_albedo: { path: '/assets/textures/sphere_candy_albedo.png', srgb: true },
 };

@@ -43,6 +43,10 @@ export class CameraController {
     this.camera.updateProjectionMatrix();
   }
 
+  getCurrentOrthoSize(): number {
+    return this.currentOrthoSize;
+  }
+
   snapToTarget(targetPos: THREE.Vector3): void {
     const rot = new THREE.Quaternion().setFromAxisAngle(
       new THREE.Vector3(0, 1, 0),

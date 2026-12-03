@@ -13,6 +13,7 @@ export interface GameUIHandlers {
   onRestartGame: () => void;
   onReturnTitle: () => void;
   onToggleMinimap: () => boolean;
+  onToggleProfiler: () => boolean;
 }
 
 export class GameUI {
@@ -33,6 +34,7 @@ export class GameUI {
 
   readonly canvasContainer: HTMLElement;
   readonly minimapCanvas: HTMLCanvasElement;
+  readonly profilerContainer: HTMLElement;
 
   private prologueSlides: HTMLElement[] = [];
   private prologueIndex = 0;
@@ -117,6 +119,7 @@ export class GameUI {
 
         <div class="hud-top-right">
           <div class="hud-icon-row">
+            <button id="btn-hud-profiler" class="hud-icon-btn">프로파일러 (F3)</button>
             <button id="btn-hud-minimap" class="hud-icon-btn">
               <img src="/assets/ui/minimap_btn.png" alt="" style="height:20px" />
               미니맵 확대
@@ -145,8 +148,10 @@ export class GameUI {
           <div id="hud-score" style="font-size:16px;font-weight:700;">점수: 0점</div>
         </div>
 
+        <div id="profiler-panel" class="hud-card profiler-panel"></div>
+
         <div class="hud-card hud-controls-hint">
-          WASD 이동 · Space 점프 · R 초기화 · ESC 설정
+          WASD 이동 · Space 점프 · R 초기화 · F3 프로파일러 · ESC 설정
         </div>
       </section>
 
@@ -219,6 +224,7 @@ export class GameUI {
 
     this.canvasContainer = this.root.querySelector('#game-canvas-container')!;
     this.minimapCanvas = this.root.querySelector('#minimap-canvas')!;
+    this.profilerContainer = this.root.querySelector('#profiler-panel')!;
     this.titleScreen = this.root.querySelector('#title-screen')!;
     this.prologueScreen = this.root.querySelector('#prologue-screen')!;
     this.loadingScreen = this.root.querySelector('#loading-screen')!;
@@ -269,6 +275,11 @@ export class GameUI {
         this.advancePrologue();
         return;
       }
+      if (e.code === 'F3' && !this.hudLayer.classList.contains('hidden')) {
+        e.preventDefault();
+        this.handlers.onToggleProfiler();
+        return;
+      }
       if (e.code === 'Escape' && !this.hudLayer.classList.contains('hidden')) {
         if (this.settingsModal.classList.contains('hidden')) {
           this.openSettings(true);
@@ -279,6 +290,10 @@ export class GameUI {
     });
 
     // HUD buttons
+    this.root.querySelector('#btn-hud-profiler')!.addEventListener('click', () => {
+      this.audio.playSfx('btnClick');
+      this.handlers.onToggleProfiler();
+    });
     this.root.querySelector('#btn-hud-minimap')!.addEventListener('click', () => {
       const expanded = this.handlers.onToggleMinimap();
       this.minimapCanvas.classList.toggle('expanded', expanded);
