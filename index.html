@@ -6,7 +6,15 @@
     <title>Jelly Game</title>
   </head>
   <body>
-    <div id="app"></div>
+    <canvas id="gl-canvas"></canvas>
+    <div id="boot-overlay">
+      <div class="boot-card">
+        <div class="boot-title">Jelly Game WebGL2</div>
+        <div id="boot-status" class="boot-status">에셋 준비 중...</div>
+        <div class="boot-track"><div id="boot-bar" class="boot-bar"></div></div>
+      </div>
+    </div>
+    <div id="perf-hud" class="perf-hud hidden"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
