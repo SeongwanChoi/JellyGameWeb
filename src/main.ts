@@ -16,6 +16,7 @@ import {
   type Vec3,
 } from './engine/Math3D.ts';
 import { PlayerVisual, type MotionClipJson, type VisualMotionConfig } from './engine/PlayerVisual.ts';
+import { ProfilerOverlay } from './engine/ProfilerOverlay.ts';
 import { MoveMode, Outcome } from './engine/Rules.ts';
 import { Command, Screen, UiFlow, type PresentationJson, type ScreenInput } from './engine/UiFlow.ts';
 import { convertMatrix, convertRotation, makeTransform, readRotation, worldVector } from './engine/UnitySpace.ts';
@@ -61,12 +62,64 @@ interface JellyDraw {
   motion: MotionClipJson | null;
 }
 
+const yieldToBrowser = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function runInBatches<T>(
+  items: readonly T[],
+  batchSize: number,
+  worker: (item: T) => Promise<void>,
+  onProgress?: (done: number, total: number) => void
+): Promise<void> {
+  const total = items.length;
+  for (let i = 0; i < total; i += batchSize) {
+    const slice = items.slice(i, i + batchSize);
+    await Promise.all(slice.map(worker));
+    onProgress?.(Math.min(i + slice.length, total), total);
+    if (i + batchSize < total) {
+      await yieldToBrowser();
+    }
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('gl-canvas') as HTMLCanvasElement;
   const bootOverlay = document.getElementById('boot-overlay') as HTMLDivElement;
   const bootStatus = document.getElementById('boot-status') as HTMLDivElement;
   const bootBar = document.getElementById('boot-bar') as HTMLDivElement;
+  const bootRetry = document.getElementById('boot-retry') as HTMLButtonElement | null;
   const perfHud = document.getElementById('perf-hud') as HTMLDivElement;
+
+  let contextLost = false;
+  let gameRef: Game | null = null;
+  let audioRef: AudioEngine | null = null;
+
+  bootRetry?.addEventListener('click', () => {
+    window.location.reload();
+  });
+
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    contextLost = true;
+    gameRef?.setPaused(true);
+    audioRef?.setSuspended(true);
+    bootOverlay.classList.remove('hidden');
+    bootStatus.textContent =
+      'WebGL2 그래픽 컨텍스트가 브라우저/GPU에 의해 중단되었습니다. 복구를 기다리는 중... (지속되면 새로고침을 눌러 주세요)';
+    bootRetry?.classList.remove('hidden');
+  });
+
+  canvas.addEventListener('webglcontextrestored', () => {
+    const key = 'jelly_ctx_reload_at';
+    const now = Date.now();
+    const prev = Number(sessionStorage.getItem(key) || '0');
+    if (now - prev > 10_000) {
+      sessionStorage.setItem(key, String(now));
+      window.location.reload();
+      return;
+    }
+    bootStatus.textContent = 'WebGL2 컨텍스트가 복구되었습니다. 페이지를 새로고침해 주세요.';
+    bootRetry?.classList.remove('hidden');
+  });
 
   const content = new ContentLoader();
   bootStatus.textContent = '매니페스트 불러오는 중...';
@@ -78,30 +131,32 @@ async function bootstrap(): Promise<void> {
 
   // Preload initial UI textures, clips, meshes & material JSONs cleanly in parallel
   const uiFiles = presentation.layers.map((l) => l.file).filter(Boolean);
-  const meshFiles = new Set<string>();
-  meshFiles.add(scene.player.meshFile);
-  for (const w of scene.world) meshFiles.add(w.draw.meshFile);
+  const gpuMeshFiles = new Set<string>();
+  for (const w of scene.world) gpuMeshFiles.add(w.draw.meshFile);
   for (const j of scene.jellies) {
-    meshFiles.add(j.draw.meshFile);
-    if (j.agent?.motion) for (const f of j.agent.motion.frames) meshFiles.add(f);
+    gpuMeshFiles.add(j.draw.meshFile);
+    if (j.agent?.motion) for (const f of j.agent.motion.frames) gpuMeshFiles.add(f);
   }
   for (const t of scene.map.templates) {
-    meshFiles.add(t.draw.meshFile);
-    if (t.agent?.motion) for (const f of t.agent.motion.frames) meshFiles.add(f);
+    gpuMeshFiles.add(t.draw.meshFile);
+    if (t.agent?.motion) for (const f of t.agent.motion.frames) gpuMeshFiles.add(f);
   }
   for (const p of scene.map.pudding) {
-    for (const f of p.motion.frames) meshFiles.add(f);
+    for (const f of p.motion.frames) gpuMeshFiles.add(f);
   }
-  for (const f of scene.failure.frames) meshFiles.add(f);
+  for (const f of scene.failure.frames) gpuMeshFiles.add(f);
+
+  const preloadMeshFiles = new Set<string>(gpuMeshFiles);
+  preloadMeshFiles.add(scene.player.meshFile);
   for (const c of scene.colliders) {
-    if (c.type === 'MeshCollider' && c.meshFile) meshFiles.add(c.meshFile);
+    if (c.type === 'MeshCollider' && c.meshFile) preloadMeshFiles.add(c.meshFile);
   }
   for (const clip of [scene.visual.idle, scene.visual.walk, scene.visual.jump]) {
-    for (const f of clip.frames) meshFiles.add(f);
+    for (const f of clip.frames) preloadMeshFiles.add(f);
   }
 
   const preloadTasks: Array<{ kind: 'json' | 'geom' | 'bin' | 'image'; path: string }> = [
-    ...Array.from(meshFiles).map((path) => ({ kind: 'geom' as const, path })),
+    ...Array.from(preloadMeshFiles).map((path) => ({ kind: 'geom' as const, path })),
     ...uiFiles.map((path) => ({ kind: 'image' as const, path })),
   ];
   if (scene.visual.sky?.file) {
@@ -109,13 +164,14 @@ async function bootstrap(): Promise<void> {
   }
 
   await content.preloadBatch(preloadTasks, (done, total) => {
-    const pct = Math.round((done / Math.max(1, total)) * 85);
+    const pct = Math.round((done / Math.max(1, total)) * 84);
     bootBar.style.width = `${pct}%`;
     bootStatus.textContent = `에셋 로딩 중... (${done} / ${total})`;
   });
 
-  bootStatus.textContent = 'WebGL2 셰이더 및 물리 초기화 중...';
-  bootBar.style.width = '92%';
+  bootStatus.textContent = 'WebGL2 셰이더 컴파일 중...';
+  bootBar.style.width = '86%';
+  await yieldToBrowser();
 
   const resizeCanvas = () => {
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -129,7 +185,19 @@ async function bootstrap(): Promise<void> {
   resizeCanvas();
 
   const renderer = await WebGLRenderer.create(canvas, content, scene.visual);
-  await Promise.all(uiFiles.map((f) => renderer.preloadUiTexture(content, f)));
+
+  bootStatus.textContent = 'UI 텍스처 GPU 업로드 중...';
+  await runInBatches(
+    uiFiles,
+    12,
+    async (f) => {
+      await renderer.preloadUiTexture(content, f);
+    },
+    (done, total) => {
+      const pct = 88 + Math.round((done / Math.max(1, total)) * 3);
+      bootBar.style.width = `${pct}%`;
+    }
+  );
 
   const surfaceLookup = new Map<DrawSourceJson, Awaited<ReturnType<WebGLRenderer['prepareMaterials']>>>();
   const registerSource = async (src: DrawSourceJson) => {
@@ -138,12 +206,31 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  await Promise.all([
-    registerSource(scene.player),
-    ...scene.world.map((w) => registerSource(w.draw)),
-    ...scene.jellies.map((j) => registerSource(j.draw)),
-    ...scene.map.templates.map((t) => registerSource(t.draw)),
-  ]);
+  bootStatus.textContent = '재질 및 텍스처 GPU 업로드 중...';
+  const allDrawSources: DrawSourceJson[] = [
+    scene.player,
+    ...scene.world.map((w) => w.draw),
+    ...scene.jellies.map((j) => j.draw),
+    ...scene.map.templates.map((t) => t.draw),
+  ];
+  await runInBatches(allDrawSources, 24, registerSource, (done, total) => {
+    const pct = 91 + Math.round((done / Math.max(1, total)) * 4);
+    bootBar.style.width = `${pct}%`;
+  });
+
+  const syncMeshCache = new Map<string, MeshBuffer>();
+  bootStatus.textContent = '3D 메쉬 VBO GPU 업로드 중...';
+  await runInBatches(
+    Array.from(gpuMeshFiles),
+    16,
+    async (path) => {
+      syncMeshCache.set(path, await renderer.getMesh(content, path));
+    },
+    (done, total) => {
+      const pct = 95 + Math.round((done / Math.max(1, total)) * 4);
+      bootBar.style.width = `${pct}%`;
+    }
+  );
 
   const terrain = await Promise.all(
     scene.world.map(async (item) => ({
@@ -173,6 +260,7 @@ async function bootstrap(): Promise<void> {
 
   const playerVisual = await PlayerVisual.create(content, scene.player.meshFile, scene.visual);
   const playerDynamicMesh = new MeshBuffer(renderer.gl, playerVisual.rest, true);
+  renderer.registerExtraGeoBytes(playerDynamicMesh.byteSize);
   const spawnPos = worldVector(scene.spawn);
   const spawnRot = convertRotation(readRotation(scene.playerRotation));
   const playerBaseModel = convertMatrix(scene.player.localToWorld);
@@ -186,10 +274,12 @@ async function bootstrap(): Promise<void> {
 
   let seed = (Date.now() ^ 0x9e3779b9) >>> 0;
   const audio = new AudioEngine(presentation.clips);
+  audioRef = audio;
   let ui: UiFlow;
   const game = await Game.create(content, scene, seed, (event) => {
     ui?.handleEvent(event);
   });
+  gameRef = game;
   ui = new UiFlow(presentation, audio);
   void audio.preloadAll();
 
@@ -199,11 +289,6 @@ async function bootstrap(): Promise<void> {
     const idx = Math.min(clip.frames.length - 1, Math.floor(elapsed * clip.frequency));
     return renderer.getMesh(content, clip.frames[idx]);
   };
-  // Animated meshes were already preloaded into content.geomCache; keep synchronous lookup map for hot frame loop!
-  const syncMeshCache = new Map<string, MeshBuffer>();
-  for (const path of meshFiles) {
-    syncMeshCache.set(path, await renderer.getMesh(content, path));
-  }
   const getAnimatedMeshSync = (clip: MotionClipJson, time: number, loop: boolean): MeshBuffer | null => {
     if (clip.frames.length === 0 || clip.seconds <= 0) return null;
     const elapsed = loop ? ((time % clip.seconds) + clip.seconds) % clip.seconds : time;
@@ -212,8 +297,14 @@ async function bootstrap(): Promise<void> {
   };
   void animatedMesh;
 
+  if (contextLost || renderer.gl.isContextLost()) {
+    return;
+  }
+  const profiler = new ProfilerOverlay(perfHud, renderer);
+  let showPerfHud = true;
   bootBar.style.width = '100%';
   bootOverlay.classList.add('hidden');
+  perfHud.classList.toggle('hidden', !showPerfHud);
 
   // Input state
   const heldKeys = new Set<string>();
@@ -221,7 +312,6 @@ async function bootstrap(): Promise<void> {
   let pointerDown = false;
   let pointerJustPressed = false;
   let pointerPosSurface: Vec2 = { x: 0, y: 0 };
-  let showPerfHud = false;
 
   window.addEventListener('resize', resizeCanvas);
 
@@ -292,13 +382,15 @@ async function bootstrap(): Promise<void> {
   let previewLens = false;
   let restarting = false;
   let prevTimestamp = performance.now();
-  let fpsTimer = 0;
-  let fpsFrames = 0;
-  let currentFps = 60;
 
   const frameLoop = (now: number) => {
+    if (contextLost || renderer.gl.isContextLost()) {
+      requestAnimationFrame(frameLoop);
+      return;
+    }
     const rawSeconds = Math.min(0.1, Math.max(0, (now - prevTimestamp) / 1000));
     prevTimestamp = now;
+    const tGameStart = performance.now();
 
     resizeCanvas();
     const width = canvas.width;
@@ -384,15 +476,23 @@ async function bootstrap(): Promise<void> {
     const delta =
       game.isPaused() || status.outcome !== Outcome.Playing ? 0 : Math.min(rawSeconds, 1 / 15);
     sceneTime += delta;
+    const cpuGameMs = performance.now() - tGameStart;
+    let cpuClothMs = 0;
+    let cpuSubmitMs = 0;
 
     const fit = canvasViewportFit(width, height);
     const canvasScale: Vec2 = { x: fit.size.x / width, y: fit.size.y / height };
 
     if (!ui.hasWorld()) {
+      const tSub = performance.now();
+      renderer.beginGpuTimer();
       renderer.clearScreen(width, height);
       const sprites = ui.draw(status, false, mat4Identity(), { x: 0, y: 0, z: 0 }, canvasScale);
       renderer.drawSprites(sprites, canvasScale, width, height);
+      renderer.endGpuTimer();
+      cpuSubmitMs = performance.now() - tSub;
     } else {
+      const tCloth = performance.now();
       const aspect = width / height;
       const size = status.cameraSize;
       const playerPos = game.getPlayer().getPosition();
@@ -481,7 +581,10 @@ async function bootstrap(): Promise<void> {
         z: status.renderedColor.b / 255,
       };
       items.push({ source: scene.player, mesh: activePlayerMesh, model: pModel, isPlayer: true });
+      cpuClothMs = performance.now() - tCloth;
 
+      const tSub = performance.now();
+      renderer.beginGpuTimer();
       renderer.renderWorld(
         items,
         surfaceLookup,
@@ -507,21 +610,18 @@ async function bootstrap(): Promise<void> {
         status.level === status.targetLevel;
       const sprites = ui.draw(status, goalReached, viewProjection, playerPos, canvasScale);
       renderer.drawSprites(sprites, canvasScale, width, height);
+      renderer.endGpuTimer();
+      cpuSubmitMs = performance.now() - tSub;
     }
 
-    if (showPerfHud) {
-      fpsFrames++;
-      fpsTimer += rawSeconds;
-      if (fpsTimer >= 0.4) {
-        currentFps = Math.round(fpsFrames / fpsTimer);
-        fpsFrames = 0;
-        fpsTimer = 0;
-      }
-      const st = renderer.getStats();
-      const playerPos = game.getPlayer().getPosition();
-      perfHud.textContent =
-        `FPS: ${currentFps} | ${st.hdrEnabled ? 'HDR RGBA16F' : 'LDR RGBA8'} | Calls: ${st.drawCalls} (Shadow: ${st.shadowCalls}, Map: ${st.minimapCalls}) | Tris: ${st.triangles} | Pos: ${playerPos.x.toFixed(1)}, ${playerPos.y.toFixed(1)}, ${playerPos.z.toFixed(1)}`;
-    }
+    profiler.recordFrame({
+      frameMs: rawSeconds > 0 ? rawSeconds * 1000 : cpuGameMs + cpuClothMs + cpuSubmitMs,
+      cpuGameMs,
+      cpuClothMs,
+      cpuSubmitMs,
+      dpr: Math.min(window.devicePixelRatio || 1, 1.5),
+      nowMs: now,
+    });
 
     requestAnimationFrame(frameLoop);
   };
@@ -531,7 +631,12 @@ async function bootstrap(): Promise<void> {
     getScreen: () => ui.getScreen(),
     getStatus: () => game.getSession().getState(),
     getPlayerPos: () => game.getPlayer().getPosition(),
+    getPlayerVisual: () => playerVisual.getDebugState(),
+    isSteppingMilk: () => game.getPhysics().isSteppingMilk(),
     getStats: () => renderer.getStats(),
+    getUploadStats: () => renderer.getUploadStats(),
+    getProfilerSnapshot: () => profiler.getSnapshot(),
+    setRenderFlags: (flags: Parameters<typeof renderer.setDebugFlags>[0]) => renderer.setDebugFlags(flags),
   };
 
   requestAnimationFrame(frameLoop);

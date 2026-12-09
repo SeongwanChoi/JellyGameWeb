@@ -1,0 +1,879 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>통합 수정 작업 보고 — JellyGameWeb 프로젝트 전체 수정 이력 종합 보고서</title>
+  <style>
+    :root {
+      --bg: #0c111b;
+      --surface: #131b2b;
+      --surface-2: #1a2438;
+      --border: #2a3957;
+      --text: #e6edf7;
+      --muted: #98a8c3;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --danger: #f85149;
+      --purple: #bc8cff;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Segoe UI', system-ui, sans-serif;
+      line-height: 1.62;
+    }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 28px 22px 64px;
+    }
+
+    nav.doc-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      align-items: center;
+    }
+
+    nav.doc-nav .nav-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-right: 4px;
+    }
+
+    nav.doc-nav a {
+      text-decoration: none;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    nav.doc-nav a:hover { border-color: var(--accent); color: #fff; }
+    nav.doc-nav a.current {
+      background: rgba(88, 166, 255, 0.18);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    header.hero {
+      background: linear-gradient(135deg, #162238 0%, #101726 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 26px 28px;
+      margin-bottom: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .hero h1 { margin: 0 0 6px; font-size: 25px; letter-spacing: -0.02em; }
+    .hero p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    .hero-meta {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(88, 166, 255, 0.08);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .pill.ok { background: rgba(63, 185, 80, 0.14); border-color: rgba(63, 185, 80, 0.45); color: #7ee787; }
+    .pill.warn { background: rgba(210, 153, 34, 0.14); border-color: rgba(210, 153, 34, 0.45); color: #f2cc60; }
+
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 15px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .btn.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    .btn.primary:hover { background: #2c7bf0; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      align-items: center;
+    }
+
+    .toolbar-label { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 6px; }
+
+    .tab-btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .tab-btn.active {
+      background: rgba(88, 166, 255, 0.16);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .kpi-value { font-size: 21px; font-weight: 800; margin: 6px 0 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .before { color: var(--danger); text-decoration: line-through; font-size: 14.5px; margin-right: 6px; }
+    .after { color: var(--ok); }
+
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 20px;
+    }
+
+    section.card.hidden-stage { display: none; }
+
+    .stage-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stage-title { margin: 0; font-size: 18.5px; display: flex; align-items: center; gap: 10px; }
+
+    .stage-link {
+      font-size: 12.5px;
+      color: var(--accent);
+      text-decoration: none;
+      border: 1px solid rgba(88, 166, 255, 0.4);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+    .stage-link:hover { background: rgba(88, 166, 255, 0.14); }
+
+    .stage-num {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 800;
+      background: rgba(88, 166, 255, 0.18);
+      color: var(--accent);
+      border: 1px solid rgba(88, 166, 255, 0.4);
+    }
+
+    .stage-num.v4 { background: rgba(63, 185, 80, 0.18); color: #7ee787; border-color: rgba(63, 185, 80, 0.45); }
+    .stage-num.v5 { background: rgba(210, 153, 34, 0.2); color: #f2cc60; border-color: rgba(210, 153, 34, 0.5); }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+      margin-bottom: 14px;
+    }
+
+    .box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .box h4 { margin: 0 0 8px; font-size: 14px; color: #fff; }
+    ul.clean { margin: 0; padding-left: 18px; font-size: 13.5px; }
+    ul.clean li + li { margin-top: 6px; }
+
+    code {
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 12.5px;
+      background: rgba(110, 118, 129, 0.22);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #b9d7ff;
+    }
+
+    pre.codebox {
+      background: #0d131f;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #d0e2ff;
+      margin: 10px 0 0;
+    }
+
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+    th { background: var(--surface-2); color: #dce6f5; font-weight: 700; }
+
+    .bug-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; }
+
+    .bug-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--ok);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .bug-card h4 { margin: 0 0 8px; font-size: 15px; color: #fff; }
+    .bug-meta { font-size: 13px; margin: 4px 0; }
+    .bug-meta strong { color: #b9d7ff; }
+
+    .chart-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+    }
+
+    .bar-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .bar-row {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .bar-head span:last-child { color: var(--ok); }
+
+    .bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #388bfd, #3fb950);
+    }
+
+    .bar-note {
+      margin-top: 6px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    @media print {
+      :root {
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --surface-2: #f6f8fa;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --muted: #57606a;
+      }
+      body { background: #fff; color: #1f2328; }
+      header.hero { background: #f6f8fa; }
+      nav.doc-nav, .actions, .toolbar, .stage-link { display: none !important; }
+      section.card, .kpi-card, .bug-card, .box, .bar-row { break-inside: avoid; page-break-inside: avoid; }
+    .bar-track { background: #e1e6ec; }
+      section.card.hidden-stage { display: block !important; }
+      code, pre.codebox { background: #eaeef2; color: #0550ae; }
+      .before { color: #cf222e; }
+      .after, .pill.ok { color: #1a7f37; border-color: #1a7f37; }
+    }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="doc-nav" aria-label="수정 작업 보고서 탐색">
+      <span class="nav-label">보고서 바로가기:</span>
+      <a href="./통합_수정_작업_보고.html" class="current">통합 수정 작업 보고</a>
+      <a href="./1차_수정_작업_보고.html">1차 수정 작업 보고</a>
+      <a href="./2차_수정_작업_보고.html">2차 수정 작업 보고</a>
+      <a href="./3차_수정_작업_보고.html">3차 수정 작업 보고</a>
+      <a href="./4차_수정_작업_보고.html">4차 수정 작업 보고</a>
+      <a href="./5차_수정_작업_보고.html">5차 수정 작업 보고</a>
+    </nav>
+    <header class="hero">
+      <div>
+        <h1>통합 수정 작업 보고 — JellyGameWeb 수정 이력 (기준선 ~ 5차)</h1>
+        <p>최초 완성(Three.js + FBX, <code>9ab586b</code>)부터 1차~5차 수정까지 누적 이력, 전후 수치, 개별 차시 바로가기를 포함한 통합 보고서입니다.</p>
+        <div class="hero-meta">
+          <span class="pill">최종 갱신일: 2026-12-08</span>
+          <span class="pill ok">최신 빌드: tsc &amp; vite build 통과 (840ms · JS 164.26 kB · 22모듈)</span>
+          <span class="pill ok">검증 3종(버그·GPU캐시·프로파일러): 모두 PASS</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" onclick="window.print()">PDF로 저장 / 인쇄 (Ctrl+P)</button>
+      </div>
+    </header>
+    
+    <div class="toolbar">
+      <span class="toolbar-label">단계 필터:</span>
+      <button class="tab-btn active" data-filter="all">전체 보고서</button>
+      <button class="tab-btn" data-filter="opt">프로파일러 지표별 최적화</button>
+      <button class="tab-btn" data-filter="base">최초 완성 (기준선)</button>
+      <button class="tab-btn" data-filter="v1">1차 수정</button>
+      <button class="tab-btn" data-filter="v2">2차 수정</button>
+      <button class="tab-btn" data-filter="v3">3차 수정</button>
+      <button class="tab-btn" data-filter="v4">4차 수정</button>
+      <button class="tab-btn" data-filter="v5">5차 수정 (최신)</button>
+    </div>
+    
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Three.js GPU 렌더 시간 (1차)</div>
+        <div class="kpi-value"><span class="before">80.55ms</span><span class="after">13.10ms</span></div>
+        <div class="kpi-sub">Intel UHD -83.7%, VRAM -41.8%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">WebGL2 그림자 드로우콜 (3차)</div>
+        <div class="kpi-value"><span class="before">1,257~1,283</span><span class="after">58~71 / frame</span></div>
+        <div class="kpi-sub">8패스 → 1패스 (-94.5%), 이동 41~46 FPS</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">씬 GPU 재질·텍스처 중복 제거 (5차)</div>
+        <div class="kpi-value"><span class="before">488 / 1,272</span><span class="after">26 / 29</span></div>
+        <div class="kpi-sub">In-flight 캐싱 + 청크 분산 · VBO 218개</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">최신 JS 번들 (프로파일러 포함)</div>
+        <div class="kpi-value"><span class="after">164.26 kB</span></div>
+        <div class="kpi-sub">gzip 54.71 kB · 22모듈 (외부 3D 엔진 0)</div>
+      </div>
+    </div>
+    
+    <section class="card" data-stage="all">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num">OVERVIEW</span> 프로젝트 수정 차수별 진화 타임라인 (기준선 → 5차)</h2>
+      </div>
+      <div class="chart-box">
+        <svg viewBox="0 0 1160 190" width="100%" height="190" role="img" aria-label="프로젝트 수정 차수별 진화 타임라인">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff" />
+            </marker>
+          </defs>
+          <line x1="70" y1="74" x2="1080" y2="74" stroke="#2a3957" stroke-width="3" />
+          <g transform="translate(10, 22)">
+            <rect width="166" height="108" rx="10" fill="#1a2438" stroke="#f85149" stroke-width="1.5" />
+            <text x="11" y="24" fill="#ffa198" font-size="12" font-weight="700">최초 완성 (9ab586b)</text>
+            <text x="11" y="45" fill="#e6edf7" font-size="11.5">Three.js + FBXLoader</text>
+            <text x="11" y="65" fill="#98a8c3" font-size="11">• 9 FPS (GPU 80.55ms)</text>
+            <text x="11" y="82" fill="#98a8c3" font-size="11">• 41.9만 삼각형 Raycast</text>
+            <text x="11" y="98" fill="#98a8c3" font-size="11">• 맵 피벗/좌표·UI 불일치</text>
+          </g>
+          <line x1="178" y1="74" x2="198" y2="74" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow)" />
+          <g transform="translate(202, 22)">
+            <rect width="168" height="108" rx="10" fill="#1a2438" stroke="#d29922" stroke-width="1.5" />
+            <text x="11" y="24" fill="#f2cc60" font-size="12" font-weight="700">1차 수정 (Stage 1~3)</text>
+            <text x="11" y="45" fill="#e6edf7" font-size="11.5">CPU/GPU/블러 최적화</text>
+            <text x="11" y="65" fill="#98a8c3" font-size="11">• 공간해시 → CPU 1.60ms</text>
+            <text x="11" y="82" fill="#98a8c3" font-size="11">• GPU 80.55→13.10ms</text>
+            <text x="11" y="98" fill="#98a8c3" font-size="11">• VRAM 182.4→106.1MB</text>
+          </g>
+          <line x1="372" y1="74" x2="392" y2="74" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow)" />
+          <g transform="translate(396, 22)">
+            <rect width="168" height="108" rx="10" fill="#1a2438" stroke="#58a6ff" stroke-width="1.5" />
+            <text x="11" y="24" fill="#79c0ff" font-size="12" font-weight="700">2차 수정 (Stage 4)</text>
+            <text x="11" y="45" fill="#e6edf7" font-size="11.5">OpenGL→WebGL2 1:1</text>
+            <text x="11" y="65" fill="#98a8c3" font-size="11">• 708에셋 / JGM1 / __hash__</text>
+            <text x="11" y="82" fill="#98a8c3" font-size="11">• GLSL ES 3.00 셰이더 7종</text>
+            <text x="11" y="98" fill="#98a8c3" font-size="11">• 번들 143kB / 0 에러</text>
+          </g>
+          <line x1="566" y1="74" x2="586" y2="74" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow)" />
+          <g transform="translate(590, 22)">
+            <rect width="168" height="108" rx="10" fill="#1a2438" stroke="#bc8cff" stroke-width="1.5" />
+            <text x="11" y="24" fill="#d2a8ff" font-size="12" font-weight="700">3차 수정 (Stage 5)</text>
+            <text x="11" y="45" fill="#e6edf7" font-size="11.5">그림자·클리핑·폴백</text>
+            <text x="11" y="65" fill="#98a8c3" font-size="11">• Shadow 1,283→58~71</text>
+            <text x="11" y="82" fill="#98a8c3" font-size="11">• 이동 10→41~46 FPS</text>
+            <text x="11" y="98" fill="#98a8c3" font-size="11">• scissor·Esc·WebGL2 폴백</text>
+          </g>
+          <line x1="760" y1="74" x2="780" y2="74" stroke="#3fb950" stroke-width="2" marker-end="url(#arrow)" />
+          <g transform="translate(784, 22)">
+            <rect width="170" height="108" rx="10" fill="#14291d" stroke="#3fb950" stroke-width="1.5" />
+            <text x="11" y="24" fill="#7ee787" font-size="12" font-weight="700">4차 수정</text>
+            <text x="11" y="45" fill="#e6edf7" font-size="11.5">인게임 버그 4종</text>
+            <text x="11" y="65" fill="#98a8c3" font-size="11">• Player 모션 복구</text>
+            <text x="11" y="82" fill="#98a8c3" font-size="11">• 젤리 마찰·캡슐 충돌</text>
+            <text x="11" y="98" fill="#98a8c3" font-size="11">• 화살표 추적·우유 축소</text>
+          </g>
+          <line x1="956" y1="74" x2="976" y2="74" stroke="#d29922" stroke-width="2" marker-end="url(#arrow)" />
+          <g transform="translate(980, 22)">
+            <rect width="170" height="108" rx="10" fill="#2a2112" stroke="#d29922" stroke-width="2" />
+            <text x="11" y="24" fill="#f2cc60" font-size="12" font-weight="700">5차 수정 (최신)</text>
+            <text x="11" y="45" fill="#e6edf7" font-size="11.5">GPU 중복·유실 해결</text>
+            <text x="11" y="65" fill="#98a8c3" font-size="11">• 재질 488→26 / 텍스처 29</text>
+            <text x="11" y="82" fill="#98a8c3" font-size="11">• VBO 218 + 청크 분산</text>
+            <text x="11" y="98" fill="#98a8c3" font-size="11">• contextlost 복구 UI</text>
+          </g>
+          <text x="10" y="164" fill="#98a8c3" font-size="12">※ 각 수정 차수는 직전 테스트에서 확인된 병목과 결함을 근거로 이어졌으며, 각 차수의 상세 문서는 상단 바로가기에서 개별 확인할 수 있습니다.</text>
+        </svg>
+      </div>
+    </section>
+    
+    <section class="card" data-stage="opt">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num">PROFILER METRICS</span> 인게임 프로파일러 지표별 최적화 현황 및 실측 수치</h2>
+      </div>
+      <div class="bar-list">
+        <div class="bar-row">
+          <div class="bar-head"><span>GPU (GPU Render Time · Intel UHD)</span><span>-83.7%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width: 83.7%;"></div></div>
+          <div class="bar-note"><code>80.55ms</code> → <strong><code>13.10ms</code></strong> (6.1배 단축, 60fps 예산 진입)</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>Draws · Sh (Shadow Draw Calls)</span><span>-94.5%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width: 94.5%;"></div></div>
+          <div class="bar-note"><code>1,257~1,283</code> (8패스) → <strong><code>58~71</code></strong> (1패스), 이동 <code>41~46 FPS</code></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>GPU 캐시 · Surfaces (재질 생성)</span><span>-94.7%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width: 94.7%;"></div></div>
+          <div class="bar-note"><code>488회</code> 병렬 중복 → <strong><code>26회</code></strong> (<code>surfacePending</code> 적용)</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>GPU 캐시 · Textures (Mipmap 업로드)</span><span>-97.7%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width: 97.7%;"></div></div>
+          <div class="bar-note"><code>1,272회</code> 호출 → <strong><code>29개</code></strong> (+ 미니맵 2개 = <code>31</code>)</div>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>프로파일러 표시 지표</th>
+            <th>해당 지표 최적화 기법 및 적용 파일</th>
+            <th>적용 전 (문제 상태)</th>
+            <th>현재 적용 후 (실측 · 관리 상태)</th>
+            <th>효과</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>FPS · 1% Low ·<br>Frame Avg / P99</strong><br><small>(진단 배지 · >33ms 스파이크)</small></td>
+            <td>120프레임 링 버퍼 계측(<code>ProfilerOverlay.ts</code>), 1차 CSS <code>backdrop-filter: blur</code> 제거, 프로파일러 자체 무블러·4Hz DOM / 10Hz 캔버스 스로틀</td>
+            <td>Three.js 초기 <code>9 FPS (114.50ms)</code> (CSS 블러 <code>~32.35ms</code> 포함) / WebGL2 이동 시 <code>10 FPS</code></td>
+            <td>Three.js <strong><code>63.10ms</code></strong> / WebGL2 정지 <strong><code>60 FPS</code></strong> · 이동 <strong><code>41~46 FPS</code></strong> (진단 배지·P99·스파이크 실시간 추적)</td>
+            <td>컴포지터 <code>~32ms</code> 손실 제거, 이동 중 프레임 <strong>4.1~4.6×</strong> 회복</td>
+          </tr>
+          <tr>
+            <td><strong>CPU (G / C / S)</strong><br><small>Game · Cloth · Submit</small></td>
+            <td>• <strong>Game</strong>: 물리 <code>8m</code> XZ 그리드(<code>253</code> 콜라이더/<code>56,130</code> tris) + NavMesh <code>8m</code> 그리드·A* 상한 <code>1,500</code><br>• <strong>Cloth</strong>: 무할당 <code>Float32Array</code> 재사용(<code>Cloth.ts</code>) + <code>syncMeshCache</code><br>• <strong>Submit</strong>: 단일 그림자 패스 &amp; <code>bufferSubData</code></td>
+            <td>Three.js 지형 <code>41.9만</code> tris 전수 Raycast / 9,149 정점 탐색 / 매 프레임 배열 할당 위험</td>
+            <td>Three.js CPU <strong><code>1.60ms</code></strong>(World 0.00 / Jelly 0.20 / Player 0.10 / Render 1.30) · WebGL2 프레임당 정점 힙 할당 <code>0</code></td>
+            <td>지형 O(1) 셀 조회, NavMesh·Cloth GC 스파이크 억제</td>
+          </tr>
+          <tr>
+            <td><strong>GPU / 출력 해상도</strong><br><small>GPU ms · HDR/LDR · W×H(DPR) · Adapter</small></td>
+            <td><code>EXT_disjoint_timer_query_webgl2</code> GPU 타이머, <code>DPR ≤ 1.5</code> 캡, <code>HDR RGBA16F ↔ LDR RGBA8</code> 폴백, <code>HALF_FLOAT</code> 큐브맵, 1차 2K 노말맵·MSAA 제거</td>
+            <td>Three.js GPU <strong><code>80.55ms</code></strong> / 고DPI 4× 필레이트 / <code>OES_texture_float_linear</code> 미지원 위험</td>
+            <td>Three.js GPU <strong><code>13.10ms</code></strong> / WebGL2 <strong><code>HDR RGBA16F</code></strong> · <code>DPR ≤ 1.5</code> · <code>UNMASKED_RENDERER</code> 어댑터 실시간 표시</td>
+            <td>GPU <strong>-83.7%</strong> 단축, 해상도·확장 호환성 확보</td>
+          </tr>
+          <tr>
+            <td><strong>Draws / Cull / Tris</strong><br><small>M(메인) · Sh(그림자) · Map(미니맵) · Cull%</small></td>
+            <td>직교 메인 2048 단일 그림자 패스 통합 + 미니맵 <code>skipShadows = true</code>(9-tap PCF 생략) + 8코너 <code>visibleInFrustum()</code> + 불투명 앞→뒤 정렬</td>
+            <td>Three.js <code>66 calls / 70,708 tris</code> · WebGL2 <strong><code>Shadow 1,257~1,283</code> (8패스)</strong> · <code>Tris 192,921</code></td>
+            <td>Three.js <strong><code>13 calls / 26,106 tris (97% cull)</code></strong> · WebGL2 <strong><code>M 11~14 / Sh 58~71 (1패스) / Map 84~152</code></strong></td>
+            <td>그림자 Draw <strong>-94.5%</strong>, Three.js Draw <strong>-80.3%</strong></td>
+          </tr>
+          <tr>
+            <td><strong>VRAM (Tex / RT / Geo)</strong><br><small>텍스처 · 렌더타겟 · 지오메트리</small></td>
+            <td>실시간 바이트 추적(<code>vramTexBytes</code> / <code>estimateRtBytes</code> / <code>vramGeoBytes</code> + <code>playerDynamicMesh.byteSize</code>), 5차 중복 텍스처·CPU 전용 <code>117</code>프레임 VBO 제외</td>
+            <td>Three.js <strong><code>182.4MB</code></strong> (Tex 127.7 / RT 23.0 / Geo 31.7) / WebGL2 중복 텍스처·불필요 VBO 누적</td>
+            <td>Three.js <strong><code>106.1MB</code></strong> (Tex 69.2 / RT 5.2) / WebGL2 <strong><code>31</code> Tex + <code>218</code> VBO(<code>buffers 436</code>)</strong> 실시간 합산 표시</td>
+            <td>1차 VRAM <strong>-41.8%</strong> (RT -77.4%), 5차 중복 VRAM 누수 차단</td>
+          </tr>
+          <tr>
+            <td><strong>GPU 캐시 · JS Heap</strong><br><small>Surfaces / Textures / Meshes · Heap MB</small></td>
+            <td><code>texPending</code>·<code>uiTexPending</code>·<code>surfacePending</code>·<code>meshPending</code> In-flight 캐싱 + <code>gpuMeshFiles</code> 분리 + 16-동시성 프리로드 + 무할당 <code>Float32Array</code></td>
+            <td>488개 병렬 로딩 시 재질 <strong><code>488회</code></strong> · 텍스처 호출 <strong><code>1,272회</code></strong> · VBO <code>488+118</code> 중복</td>
+            <td>재질 <strong><code>26</code></strong> · 텍스처 <strong><code>31</code>(씬 29+맵 2)</strong> · UI <code>79</code> · 메쉬 <strong><code>218</code></strong> · JS Heap 실시간 표시</td>
+            <td>재질 <strong>-94.7%</strong> · 텍스처 호출 <strong>-97.7%</strong> · GC 멈춤 차단</td>
+          </tr>
+          <tr>
+            <td><strong>A/B 토글 · 안정성</strong><br><small>Shadow / Bloom / Map · 복사 · 복구 가드</small></td>
+            <td><code>Shadow/Bloom/Map</code> 실시간 ON/OFF(<code>setDebugFlags</code>), Markdown <code>복사</code>, <code>runInBatches(12/24/16)</code> 청크 분산, <code># → __hash__</code>(11건), <code>webglcontextlost</code> 복구 UI</td>
+            <td><code>#m_Mesh.jgm</code> HTML 폴백 · Chrome <code>WebGL2</code> 거절 · TDR 흰 화면+BGM 재생(<code>OP_TIMEOUT</code> 환경 외)</td>
+            <td><code>708</code>에셋 0에러 · 번들 <strong><code>164.26 kB</code>(gzip <code>54.71 kB</code>, 22모듈)</strong> · <code>contextLostGuarded: true</code> · 3종 검증 <strong>모두 PASS</strong></td>
+            <td>실시간 원인 분리 가능 + 부트 크래시/무응답 차단</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="box" style="margin-top: 14px;">
+        <h4>현재 미적용된 향후 최적화 여지 (프로파일러 연동 기준)</h4>
+        <ul class="clean">
+          <li><strong><code>Draws · Map</code> 스로틀링</strong>: 현재 256×256 미니맵을 매 프레임(<code>60Hz</code>, <code>Map: 84~152</code>) 그리므로 <code>15~30Hz</code> 갱신으로 <code>GPU ms</code>·<code>Map</code> 부하 추가 절감 가능.</li>
+          <li><strong><code>GPU ms</code> · Bloom 피라미드 경량화</strong>: 프로파일러 <code>Bloom OFF</code> 토글로 차이 확인 후, 6단계 다운/업샘플(12패스) 단계 축소나 반해상도 적용 가능.</li>
+          <li><strong><code>Draws · P99</code> 프롭 인스턴싱 &amp; 셰이더 분리</strong>: 반복 프롭 인스턴싱 및 <code>WORLD_FRAG</code>(260줄) 분리·<code>KHR_parallel_shader_compile</code>로 드로우콜과 초기 컴파일 스파이크 완화 가능.</li>
+        </ul>
+      </div>
+    </section>
+    
+    <section class="card" data-stage="base">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num">기준선</span> 프로젝트 최초 완성 상태 (<code>9ab586b</code> · Three.js + FBX)</h2>
+      </div>
+      <div class="two-col">
+        <div class="box">
+          <h4>초기 구현 구조</h4>
+          <ul class="clean">
+            <li>Unity 프로젝트(<code>D:\Git\JellyGameProject</code>)의 <code>Game.unity</code> YAML과 FBX 파일을 Node 추출 스크립트(<code>import-unity-assets.mjs</code>)로 파싱해 Three.js 씬으로 구성했습니다.</li>
+            <li>렌더링은 Three.js 기본 <code>MeshStandardMaterial</code> + <code>PCFShadowMap(1024)</code> + <code>ACESFilmicToneMapping</code> + MSAA(4x), UI는 HTML/CSS 모달과 2D Canvas 미니맵을 사용했습니다.</li>
+          </ul>
+        </div>
+        <div class="box">
+          <h4>초기 테스트에서 확인된 한계</h4>
+          <ul class="clean">
+            <li><strong>CPU/GPU 심각한 프레임 드랍</strong>: <code>plate.fbx</code>(300,960 tris) + 타일 41개(118,080 tris) 약 41.9만 삼각형 전수 Raycast와 Intel UHD 내장 GPU 부하로 <strong>9 FPS (114.50ms, GPU 80.55ms)</strong> 측정.</li>
+            <li><strong>원본 불일치</strong>: FBX 로컬 피벗 오프셋, 중첩 프리팹 누락, 부분 좌표계 변환으로 일부 맵 오브젝트 위치가 원본과 달라지고 UI 배치도 차이 발생.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+    
+    <section class="card" data-stage="v1">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num">1차 수정</span> Three.js CPU · 프로파일러 · Intel UHD GPU 최적화 (Stage 1~3)</h2>
+        <a class="stage-link" href="./1차_수정_작업_보고.html">1차 단독 보고서 열기 →</a>
+      </div>
+      <div class="two-col">
+        <div class="box">
+          <h4>발견된 문제 및 원인</h4>
+          <ul class="clean">
+            <li><code>plate.fbx</code>(300,960 tris) + 타일 41개(118,080 tris) 전체에 매 프레임 Raycaster를 실행해 CPU 병목 발생.</li>
+            <li>Stage 2 프로파일러(<code>Profiler.ts</code>) 계측 결과 <code>114.50ms</code> 중 <strong>GPU 80.55ms(70.3%)</strong>(MSAA 4x, 1024 PCF 그림자, 2K 노말맵 5장, Standard 재질)와 <strong>CSS <code>backdrop-filter: blur</code> 컴포지터 손실 ~32.35ms(28.3%)</strong> 확인.</li>
+          </ul>
+        </div>
+        <div class="box">
+          <h4>수정한 내용</h4>
+          <ul class="clean">
+            <li><strong>Stage 1~2 (CPU·컬링·계측)</strong>: <code>16×16</code> 지형 공간 해시 + 평면 O(1) 높이 조회(<code>flatFastHits</code>), 카메라 <code>orthoSize</code> 연동 동적 거리 컬링, 미니맵 <code>12.5Hz</code> 스로틀링, <code>EXT_disjoint_timer_query_webgl2</code> GPU 타이머 구축.</li>
+            <li><strong>Stage 3 (GPU·컴포지터)</strong>: CSS <code>blur</code> 제거, <code>antialias: false</code>, <code>1280×720</code> 해상도 캡, 실시간 그림자 OFF → 64×64 Blob Shadow 대체, 2K 노말맵 5장 제거 및 <code>MeshLambertMaterial</code> 7종 전환.</li>
+          </ul>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr><th>측정 지표 (Intel UHD 실측)</th><th>최적화 전 (<code>9ab586b</code>)</th><th>1차 수정 완료 후</th><th>감소량 / 효과</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>CPU Work 합계</td><td>프레임 드랍 주원인(41.9만 tris)</td><td><strong><code>1.60ms ~ 2.70ms</code></strong></td><td>지형 Raycast CPU 병목 해소</td></tr>
+          <tr><td>GPU Render Time</td><td><code>80.55ms</code></td><td><strong><code>13.10ms</code></strong></td><td><strong>-67.45ms (-83.7%, 6.1배 가속)</strong></td></tr>
+          <tr><td>Draw Calls / 삼각형 수</td><td><code>66 calls / 70,708 tris</code></td><td><strong><code>13 calls / 26,106 tris</code></strong></td><td><strong>Draw -80.3% / Tris -63.1%</strong></td></tr>
+          <tr><td>추정 VRAM (Tex / RT)</td><td><code>182.4MB</code> (Tex 127.7 / RT 23.0)</td><td><strong><code>106.1MB</code></strong> (Tex 69.2 / RT 5.2)</td><td><strong>-76.3MB (-41.8%, Tex -45.8%, RT -77.4%)</strong></td></tr>
+          <tr><td>메시 컬링 / Frame Time</td><td><code>96%</code> (20/500) / <code>114.50ms (9 FPS)</code></td><td><strong><code>97%</code> (13/502) / <code>63.10ms (16 FPS)</code></strong></td><td>렌더 연산 자체는 60fps 예산(16.67ms) 내 진입</td></tr>
+        </tbody>
+      </table>
+    </section>
+    
+    <section class="card" data-stage="v2">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num">2차 수정</span> OpenGL 기준 네이티브 WebGL2 1:1 전면 재구현 (Stage 4)</h2>
+        <a class="stage-link" href="./2차_수정_작업_보고.html">2차 단독 보고서 열기 →</a>
+      </div>
+      <div class="two-col">
+        <div class="box">
+          <h4>전환 배경 및 로딩 블로커 해결</h4>
+          <ul class="clean">
+            <li>Three.js + FBX YAML 파싱의 구조적 오차(오브젝트 피벗/위치, 재질·셰이더 근사, UI 차이)를 근본 해결하기 위해 검증된 OpenGL 참조 소스(<code>JellyGame-OpenGL-main.zip</code>)를 <strong>네이티브 WebGL2 + TypeScript</strong>로 1:1 이식했습니다.</li>
+            <li>1차 브라우저 부트 테스트에서 <code>data/*#m_Mesh.jgm</code>의 <code>#</code>이 URL 프래그먼트로 처리돼 Vite가 <code>index.html</code>(<code>0x6f64213c</code>)을 반환하는 문제를 발견 → 추출·로더 양쪽을 <code>__hash__</code>로 치환해 708개 에셋 전부 0에러 로딩했습니다.</li>
+          </ul>
+        </div>
+        <div class="box">
+          <h4>적용된 아키텍처 최적화</h4>
+          <ul class="clean">
+            <li>외부 3D 라이브러리 제거 → 바이너리 <code>JGM1</code> 직독 로더(<code>JgmLoader.ts</code>) + GLSL ES 3.00 셰이더 7종(<code>Shaders.ts</code>).</li>
+            <li>253개 콜라이더(56,130 tris)와 NavMesh(4,195 tris, 9,149 정점)에 <strong>8m XZ 공간 해시 그리드</strong> 적용(<code>PhysicsWorld.ts</code>, <code>Navigation.ts</code>).</li>
+            <li><code>Cloth.ts</code>/<code>PlayerVisual.ts</code> 무할당 <code>Float32Array</code> 재사용, 16-동시성 프리로더(<code>ContentLoader.ts</code>), <code>RGBA16F</code>/<code>RGBA8</code> 자동 적응 + <code>HALF_FLOAT</code> 큐브맵, DPR 1.5 캡.</li>
+          </ul>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr><th>항목</th><th>기존 Three.js 프로토타입</th><th>2차 WebGL2 포팅 결과</th><th>개선 포인트</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>JS 번들 크기</td><td>Three.js + FBXLoader 포함 대규모 번들</td><td><strong><code>142.86 ~ 143.86 kB</code> (gzip <code>47.66 ~ 48.10 kB</code>)</strong></td><td>외부 3D 엔진 의존성 0</td></tr>
+          <tr><td>맵·UI·셰이더 일치도</td><td>피벗 오차 / Lambert 근사 / CSS UI</td><td><strong>원본 708개 에셋 · 7종 셰이더 1:1 일치</strong></td><td>에셋 누락 0건, 정지 상태 <code>60 FPS</code> (HDR RGBA16F)</td></tr>
+          <tr><td>2차 테스트 신규 발견 병목</td><td>-</td><td>이동·점프 시 <code>Shadow: 1,257~1,283</code>콜 → <strong>10 FPS</strong></td><td>→ 3차 수정으로 즉시 해소</td></tr>
+        </tbody>
+      </table>
+    </section>
+    
+    <section class="card" data-stage="v3">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num">3차 수정</span> 그림자 패스 통합 · UI Scissor 클리핑 · Chrome WebGL2 폴백 (Stage 5)</h2>
+        <a class="stage-link" href="./3차_수정_작업_보고.html">3차 단독 보고서 열기 →</a>
+      </div>
+      <div class="two-col">
+        <div class="box">
+          <h4>2차 테스트 및 사용자 환경 문제</h4>
+          <ul class="clean">
+            <li>메인(4캐스케이드) + 256×256 미니맵(4캐스케이드) = <strong>프레임당 8회 그림자 패스</strong>로 <code>Shadow: 1,257~1,283</code>콜 발생 및 이동 중 <strong>10 FPS</strong> 하락.</li>
+            <li>프롤로그 1 진입 시 호버된 메뉴 카드의 빨간 압정이 16:9 레터박스 상단 여백에 노출.</li>
+            <li><code>Escape</code> 키로 설정 창 열기 후 재입력 시 닫히지 않음.</li>
+            <li>사용자 Chrome에서 <code>powerPreference: 'high-performance'</code> 옵션 조합 거절로 <code>WebGL2 context could not be created</code> 발생.</li>
+          </ul>
+        </div>
+        <div class="box">
+          <h4>수정한 내용</h4>
+          <ul class="clean">
+            <li><code>WebGLRenderer.ts</code>: 미니맵 그림자 패스 및 9-tap PCF 샘플링 제거(<code>skipShadows = true</code>), 직교 메인 카메라를 <strong>플레이어 중심 단일 2048×2048 패스</strong>로 통합.</li>
+            <li><code>drawSprites()</code>에 16:9 영역 <code>gl.SCISSOR_TEST</code> 적용으로 레터박스 여백 돌출 차단.</li>
+            <li>WebGL2 컨텍스트 생성 3단계 폴백(<code>{alpha:false, antialias:false}</code> → 기본 → <code>failIfMajorPerformanceCaveat:false</code>) + <code>webglcontextcreationerror</code> 상세 메시지 출력 + 사전 캔버스 리사이즈.</li>
+            <li><code>main.ts</code>: <code>Escape</code> 키 <code>preventDefault()</code> 추가로 설정 토글 정상화.</li>
+          </ul>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr><th>실측 지표 (3차 브라우저 테스트)</th><th>수정 전 (2차 테스트)</th><th>3차 수정 후</th><th>변화량</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Shadow Draw Calls / frame</td><td><code>1,257 ~ 1,283</code> (8 passes)</td><td><strong><code>58 ~ 71</code> (1 pass)</strong></td><td><strong>약 -94.5% 감소</strong></td></tr>
+          <tr><td>이동 · 점프 중 FPS</td><td><code>10 FPS</code></td><td><strong><code>41 ~ 46 FPS</code></strong> (정지 <code>60 FPS</code>)</td><td><strong>4.1× ~ 4.6× 회복</strong></td></tr>
+          <tr><td>UI 압정 누출 / Esc 닫기</td><td>압정 돌출 / Esc 미닫힘</td><td><strong>클리핑 차단 / 열기·닫기 정상</strong></td><td>완전 해결 (에러 0건)</td></tr>
+        </tbody>
+      </table>
+    </section>
+    
+    <section class="card" data-stage="v4">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num v4">4차 수정</span> 인게임 실플레이 버그 4종 수정 및 검증</h2>
+        <a class="stage-link" href="./4차_수정_작업_보고.html">4차 단독 보고서 열기 →</a>
+      </div>
+      <div class="bug-grid">
+        <div class="bug-card">
+          <h4>① Player 애니메이션 일절 미동작</h4>
+          <p class="bug-meta"><strong>원인:</strong> <code>Cloth.ts</code> <code>rebuildFrames()</code>가 남은 카운트 <code>this.remaining</code>(평소 0) 대신 설정 상수 <code>this.rebuild</code>(2)를 반환해 <code>PlayerVisual.ts</code>가 매 프레임 <code>rebinding = true</code>로 잠기며 <code>idle</code> 0프레임에 고정됨.</p>
+          <p class="bug-meta"><strong>수정:</strong> <code>rebuildFrames()</code> 반환값을 <code>this.remaining</code>으로 수정.</p>
+          <p class="bug-meta"><strong>검증:</strong> <code>rebinding: false</code> 전환 확인, Walk 최대 정점 변위 <code>0.6593m</code>, Jump <code>1.4546m</code> 확인.</p>
+        </div>
+        <div class="bug-card">
+          <h4>② 일부 Jelly 이동 시 애니메이션 미동작 (비-AI 미끄러짐 + AI 경계 정지)</h4>
+          <p class="bug-meta"><strong>원인:</strong> 애니메이션 없는 비-AI 정적 젤리 42개가 <code>PhysicsWorld.ts</code>에서 마찰력 0인 구체(및 <code>capsules</code> 누락)로 처리돼 쿠키/머신 위에서 미끄러지거나 추락함. 일부 AI 젤리는 NavMesh 경계 1틱 정지 시 <code>walkTime</code>이 초기화됨.</p>
+          <p class="bug-meta"><strong>수정:</strong> <code>resolveSphereWorld()</code>에 <strong>정지·운동 접선 마찰(<code>0.6</code>) + <code>footOffY</code> + <code>this.capsules</code> 충돌</strong> 추가. <code>Navigation.ts</code> 2차 슬라이딩 폴백 + <code>stopGrace = 3</code> 유예 적용.</p>
+          <p class="bug-meta"><strong>검증:</strong> 머신 위 31m 추락(젤리 35·36번) 완전 제거, 3초간 비-AI 젤리 안정화(<code>max XZ 0.9195m</code>) + AI 1,950 walking 스텝(<code>walkTime 2.980s</code>) 유지.</p>
+        </div>
+        <div class="bug-card">
+          <h4>③ 미니맵 화살표 위치가 Player와 불일치</h4>
+          <p class="bug-meta"><strong>원인:</strong> 화살표 ID(<code>arrowIds</code>)가 <code>world</code>가 아닌 <code>visual.minimap.icons[0]</code>에 속해 있으나, <code>WebGLRenderer.ts</code> <code>makeCalls()</code>의 <code>icons</code> 루프에 <code>arrow</code> 행렬 곱셈이 누락됨.</p>
+          <p class="bug-meta"><strong>수정:</strong> <code>icons</code> 타입에 <code>id: string</code> 추가 및 <code>icons</code> 루프에서 <code>this.arrowIds.has(icon.source.id)</code>일 때 <code>arrow</code> 행렬 곱셈 적용.</p>
+          <p class="bug-meta"><strong>검증:</strong> 화살표 아이콘 ID 매칭 및 플레이어 이동(<code>ΔXZ = 29.15m</code>)에 따른 화살표 월드 좌표 동기 이동(<code>29.15m</code>) 일치 확인.</p>
+        </div>
+        <div class="bug-card">
+          <h4>④ 바닥 우유에 닿았을 때 크기 축소·효과 미동작</h4>
+          <p class="bug-meta"><strong>원인:</strong> <code>PhysicsWorld.ts</code> <code>playerOverlapsMilk()</code>가 실제 발바닥(캡슐 최하단 <code>y - 0.75×scale</code>)이 아닌 중심 구(<code>touchRadius = 0.5×scale</code>)로 검사해 Lv.2~5에서 판정이 허공(<code>0.25×scale</code> 위)에 떠 우유에 닿지 않음.</p>
+          <p class="bug-meta"><strong>수정:</strong> <code>playerOverlapsMilk()</code>와 <code>playerOverlapsBox()</code>(푸딩 포함)를 <strong>실제 플레이어 캡슐 세그먼트 vs AABB/OBB 겹침 판정</strong>으로 교체.</p>
+          <p class="bug-meta"><strong>검증:</strong> Lv.2(<code>scale=6</code>) 플레이어가 <code>milk[0]</code> 접촉 시 <code>ShrinkStarted</code>, <code>MilkHidden</code> 이벤트와 함께 <code>Lv.1</code>로 즉시 축소 확인.</p>
+        </div>
+      </div>
+      <div class="box" style="margin-top: 14px;">
+        <h4>4차 수정 검증 요약</h4>
+        <ul class="clean">
+          <li><strong>Node 물리·애니메이션·화살표·우유 회귀 검증 (<code>verify_bugfixes.mjs</code>)</strong>: 5차 수정 이후 재실행에서도 4종 모두 통과 (<code>ALL_4_BUGFIX_ASSERTIONS_PASSED</code>).</li>
+          <li><strong>참고</strong>: 4차 시점 내장 <code>webview_browser</code> 도구는 <code>OP_TIMEOUT</code>으로 시각 실행이 보류되었고, 이후 사용자 로컬 Chrome 접속에서 발견된 흰 화면 문제는 <strong>5차 수정</strong>에서 근본 원인을 규명·해결했습니다.</li>
+        </ul>
+      </div>
+    </section>
+    
+    <section class="card" data-stage="v5">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num v5">5차 수정</span> 셰이더 컴파일 후 흰 화면 · BGM만 재생 (GPU 중복 업로드 / 컨텍스트 유실) 해결</h2>
+        <a class="stage-link" href="./5차_수정_작업_보고.html">5차 단독 보고서 열기 →</a>
+      </div>
+      <div class="two-col">
+        <div class="box">
+          <h4>발견된 문제 및 원인 (Cache Stampede → WebGL Context Lost)</h4>
+          <ul class="clean">
+            <li><strong>증상</strong>: 로컬호스트 접속 후 셰이더 컴파일 단계에서 지연되다가 화면이 전체 흰색 + 좌상단 작은 회색 아이콘으로 바뀌고 타이틀 BGM만 재생됨.</li>
+            <li><strong>원인 1 — 비동기 병렬 호출 시 GPU 캐시 미작동</strong>: <code>main.ts</code>가 <code>Promise.all</code>로 <strong>488개</strong> <code>drawSources</code>의 재질/텍스처/메쉬 VBO를 동시에 호출했으나, <code>WebGLRenderer.ts</code>의 <code>surfaceCache</code>·<code>texCache</code>·<code>uiTexCache</code>·<code>meshCache</code>가 진행 중 <code>Promise</code>를 저장하지 않고 완료 후에만 저장함. 그 결과 고유 재질 26개/텍스처 30종/메쉬 151개임에도 <strong>재질 488회(18.8배), 텍스처 호출 1,272회, 메쉬 VBO 488회</strong>가 중복 생성·누수됨.</li>
+            <li><strong>원인 2 — 불필요한 CPU 전용 VBO + 동기 GPU 폭주</strong>: CPU 클로스 전용인 플레이어 클립 117프레임까지 <code>MeshBuffer</code>(VBO)로 업로드되었고, <code>WORLD_FRAG</code> 등 셰이더 5종 동기 컴파일 직후 수백 건의 <code>texImage2D</code> + <code>generateMipmap</code>이 한꺼번에 몰려 Windows TDR/Chrome GPU 프로세스가 컨텍스트를 강제 종료(<code>webglcontextlost</code>).</li>
+            <li><strong>원인 3 — 유실 이벤트 미처리</strong>: WebGL 컨텍스트 유실 후 호출되는 GL API는 예외를 던지지 않고 무시되므로, <code>bootstrap()</code>이 로딩창을 숨기고 BGM만 계속 재생함.</li>
+          </ul>
+        </div>
+        <div class="box">
+          <h4>수정한 내용</h4>
+          <ul class="clean">
+            <li><strong>In-flight Promise 캐싱 적용</strong> (<code>WebGLRenderer.ts</code>): <code>texPending</code>, <code>uiTexPending</code>, <code>surfacePending</code>, <code>meshPending</code> 맵을 도입해 첫 요청의 <code>Promise</code>를 <code>await</code> 전에 즉시 등록하여 동시 중복 GPU 생성 100% 차단 + <code>getUploadStats()</code> 카운터 추가.</li>
+            <li><strong>CPU 전용 vs GPU VBO 메쉬 분리</strong> (<code>main.ts</code>): <code>visual.idle/walk/jump</code> 117프레임과 정적 플레이어 메쉬는 RAM(<code>preloadMeshFiles</code>)에만 올리고, GPU VBO 생성 대상(<code>gpuMeshFiles</code>)은 실제 렌더용 <code>218</code>개로 제한.</li>
+            <li><strong>프레임 양보(<code>yield</code>) 및 청크 분산 업로드</strong> (<code>WebGLRenderer.ts</code>, <code>main.ts</code>): 셰이더 컴파일/큐브맵 직후 <code>setTimeout(0)</code>으로 양보하고, <code>runInBatches</code>(UI 12 / 재질 24 / 메쉬 16)로 GPU 업로드를 분할해 TDR 타임아웃 방지.</li>
+            <li><strong><code>webglcontextlost</code> · <code>webglcontextrestored</code> 복구 UI</strong> (<code>index.html</code>, <code>style.css</code>, <code>main.ts</code>, <code>WebGLRenderer.ts</code>): 모든 GL 진입부에 <code>gl.isContextLost()</code> 가드 추가, 유실 시 게임/오디오(BGM) 일시정지 + 안내 문구 및 <code>#boot-retry</code> 새로고침 버튼 표시(자동 복구 시 10초 무한리로드 방지 가드 포함).</li>
+          </ul>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr><th>검증 항목 (실제 <code>play.json</code> · <code>verify_5th_gpu_cache.mjs</code> 실측)</th><th>5차 수정 전 (병렬 중복)</th><th>5차 수정 후 (중복 차단 · 분리)</th><th>절감량 / 결과</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>씬 재질 Surface 생성 횟수</td><td><code>488회</code> (488 drawSources 병렬)</td><td><strong><code>26회</code></strong></td><td><strong>-462회 (-94.7%, 18.8배 감소)</strong></td></tr>
+          <tr><td>씬 텍스처 업로드 / Mipmap 호출</td><td><code>1,272회</code> 호출</td><td><strong><code>29개</code> (Mipmap 29 + 미니맵 2 = 총 31)</strong></td><td><strong>-97.7% 중복 업로드 제거</strong></td></tr>
+          <tr><td>3D 메쉬 VBO / VAO 생성</td><td><code>488 + 118</code> 불필요 프레임</td><td><strong><code>218개</code></strong> (VAO 218 / Buffer 436)</td><td><strong>CPU 전용 118개 + 중복 VBO 100% 제거</strong></td></tr>
+          <tr><td>컨텍스트 유실 시 안전 처리</td><td>에러 없이 흰 화면 + BGM 계속 재생</td><td><strong>BGM/루프 중단 + 안내·새로고침 UI</strong></td><td><code>contextLostGuarded: true</code> 검증 완료</td></tr>
+          <tr><td>프로덕션 빌드 &amp; 회귀 테스트</td><td>-</td><td><strong><code>npm run build</code> (1.52s · 148.83 kB)</strong></td><td>4차/5차 자동 검증 2종 <strong>모두 PASS</strong></td></tr>
+        </tbody>
+      </table>
+    </section>
+    
+    <section class="card" data-stage="all">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num">SUMMARY</span> 최초 완성 ~ 5차 수정 전체 요약표</h2>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>차수</th>
+            <th>핵심 문제</th>
+            <th>적용한 해결책</th>
+            <th>주요 개선 / 검증 수치</th>
+            <th>개별 보고서</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>최초 완성</strong><br>(<code>9ab586b</code>)</td>
+            <td>41.9만 삼각형 Raycast, GPU 과부하, Unity YAML/FBX 배치 오차</td>
+            <td>Three.js + FBXLoader 프로토타입 구축</td>
+            <td><code>9 FPS (114.50ms)</code>, GPU <code>80.55ms</code>, <code>66 Calls</code>, VRAM <code>182.4MB</code></td>
+            <td>통합 본문 포함</td>
+          </tr>
+          <tr>
+            <td><strong>1차 수정</strong><br>(Stage 1~3)</td>
+            <td>CPU Raycast 병목 + Intel UHD GPU(80.55ms) + CSS 블러(32.35ms)</td>
+            <td>16×16 공간해시, 프로파일러·동적 컬링, 블러/MSAA/그림자/노말맵 제거, Lambert·Blob Shadow</td>
+            <td>CPU <code>1.60ms</code>, GPU <strong><code>80.55→13.10ms (-83.7%)</code></strong>, Draw <code>-80.3%</code>, VRAM <code>-41.8%</code></td>
+            <td><a class="stage-link" href="./1차_수정_작업_보고.html">1차 보고서</a></td>
+          </tr>
+          <tr>
+            <td><strong>2차 수정</strong><br>(Stage 4)</td>
+            <td>맵·재질·UI 원본 불일치, <code>#m_Mesh.jgm</code> HTML 폴백</td>
+            <td>OpenGL→WebGL2 1:1 재구현, JGM1·8m 공간해시·무할당 Cloth, <code>__hash__</code> 정규화</td>
+            <td>JS 번들 <strong><code>143.86 kB</code></strong>, 708에셋 0에러, 정지 <code>60 FPS</code> (이동 시 10 FPS 발견)</td>
+            <td><a class="stage-link" href="./2차_수정_작업_보고.html">2차 보고서</a></td>
+          </tr>
+          <tr>
+            <td><strong>3차 수정</strong><br>(Stage 5)</td>
+            <td>8회 그림자 패스 폭증(1,283콜), 압정 돌출, Chrome WebGL2 거절, Esc 미닫힘</td>
+            <td>직교 단일 2048 그림자 패스 + 미니맵 그림자 생략, <code>gl.scissor</code>, WebGL2 3단계 폴백</td>
+            <td>Shadow Calls <strong><code>1,283→58~71 (-94.5%)</code></strong>, 이동 <code>10→41~46 FPS</code>, 에러 0건</td>
+            <td><a class="stage-link" href="./3차_수정_작업_보고.html">3차 보고서</a></td>
+          </tr>
+          <tr>
+            <td><strong>4차 수정</strong></td>
+            <td>플레이어 모션 정지, 비-AI 젤리 미끄러짐/추락, 미니맵 화살표 고정, 우유 미동작</td>
+            <td>Cloth <code>remaining</code> 복구, 젤리 마찰·캡슐 충돌·유예, icons 화살표 변환, 우유 캡슐 판정</td>
+            <td>4종 물리/모션/화살표/우유 자동 검증 전항목 통과 (<code>ALL_4_BUGFIX_ASSERTIONS_PASSED</code>)</td>
+            <td><a class="stage-link" href="./4차_수정_작업_보고.html">4차 보고서</a></td>
+          </tr>
+          <tr>
+            <td><strong>5차 수정</strong></td>
+            <td>셰이더 컴파일 후 흰 화면 + BGM만 재생 (GPU 캐시 중복 업로드 19배 → 컨텍스트 유실)</td>
+            <td>In-flight Promise 캐싱, CPU 117프레임 VBO 제외, 청크 분산/양보, <code>webglcontextlost</code> 복구 UI</td>
+            <td>재질 <strong><code>488→26 (-94.7%)</code></strong>, 텍스처 호출 <code>1,272→29</code>, VBO <code>218</code>, 빌드/검증 모두 PASS</td>
+            <td><a class="stage-link" href="./5차_수정_작업_보고.html">5차 보고서</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+  <script>
+    const buttons = document.querySelectorAll('.tab-btn');
+    const sections = document.querySelectorAll('section.card');
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        buttons.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const filter = btn.getAttribute('data-filter');
+        sections.forEach((sec) => {
+          const st = sec.getAttribute('data-stage');
+          if (filter === 'all' || st === 'all' || st === filter) {
+            sec.classList.remove('hidden-stage');
+          } else {
+            sec.classList.add('hidden-stage');
+          }
+        });
+      });
+    });</script>
+</body>
+</html>

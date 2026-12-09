@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3차 수정 작업 보고 — 그림자 패스 통합 · UI Scissor · Chrome WebGL2 폴백</title>
+  <style>
+    :root {
+      --bg: #0c111b;
+      --surface: #131b2b;
+      --surface-2: #1a2438;
+      --border: #2a3957;
+      --text: #e6edf7;
+      --muted: #98a8c3;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --danger: #f85149;
+      --purple: #bc8cff;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Segoe UI', system-ui, sans-serif;
+      line-height: 1.62;
+    }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 28px 22px 64px;
+    }
+
+    nav.doc-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      align-items: center;
+    }
+
+    nav.doc-nav .nav-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-right: 4px;
+    }
+
+    nav.doc-nav a {
+      text-decoration: none;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    nav.doc-nav a:hover { border-color: var(--accent); color: #fff; }
+    nav.doc-nav a.current {
+      background: rgba(88, 166, 255, 0.18);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    header.hero {
+      background: linear-gradient(135deg, #162238 0%, #101726 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 26px 28px;
+      margin-bottom: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .hero h1 { margin: 0 0 6px; font-size: 25px; letter-spacing: -0.02em; }
+    .hero p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    .hero-meta {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(88, 166, 255, 0.08);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .pill.ok { background: rgba(63, 185, 80, 0.14); border-color: rgba(63, 185, 80, 0.45); color: #7ee787; }
+    .pill.warn { background: rgba(210, 153, 34, 0.14); border-color: rgba(210, 153, 34, 0.45); color: #f2cc60; }
+
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 15px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .btn.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    .btn.primary:hover { background: #2c7bf0; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      align-items: center;
+    }
+
+    .toolbar-label { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 6px; }
+
+    .tab-btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .tab-btn.active {
+      background: rgba(88, 166, 255, 0.16);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .kpi-value { font-size: 21px; font-weight: 800; margin: 6px 0 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .before { color: var(--danger); text-decoration: line-through; font-size: 14.5px; margin-right: 6px; }
+    .after { color: var(--ok); }
+
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 20px;
+    }
+
+    section.card.hidden-stage { display: none; }
+
+    .stage-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stage-title { margin: 0; font-size: 18.5px; display: flex; align-items: center; gap: 10px; }
+
+    .stage-link {
+      font-size: 12.5px;
+      color: var(--accent);
+      text-decoration: none;
+      border: 1px solid rgba(88, 166, 255, 0.4);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+    .stage-link:hover { background: rgba(88, 166, 255, 0.14); }
+
+    .stage-num {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 800;
+      background: rgba(88, 166, 255, 0.18);
+      color: var(--accent);
+      border: 1px solid rgba(88, 166, 255, 0.4);
+    }
+
+    .stage-num.v4 { background: rgba(63, 185, 80, 0.18); color: #7ee787; border-color: rgba(63, 185, 80, 0.45); }
+    .stage-num.v5 { background: rgba(210, 153, 34, 0.2); color: #f2cc60; border-color: rgba(210, 153, 34, 0.5); }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+      margin-bottom: 14px;
+    }
+
+    .box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .box h4 { margin: 0 0 8px; font-size: 14px; color: #fff; }
+    ul.clean { margin: 0; padding-left: 18px; font-size: 13.5px; }
+    ul.clean li + li { margin-top: 6px; }
+
+    code {
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 12.5px;
+      background: rgba(110, 118, 129, 0.22);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #b9d7ff;
+    }
+
+    pre.codebox {
+      background: #0d131f;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #d0e2ff;
+      margin: 10px 0 0;
+    }
+
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+    th { background: var(--surface-2); color: #dce6f5; font-weight: 700; }
+
+    .bug-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; }
+
+    .bug-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--ok);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .bug-card h4 { margin: 0 0 8px; font-size: 15px; color: #fff; }
+    .bug-meta { font-size: 13px; margin: 4px 0; }
+    .bug-meta strong { color: #b9d7ff; }
+
+    .chart-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+    }
+
+    .bar-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .bar-row {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .bar-head span:last-child { color: var(--ok); }
+
+    .bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #388bfd, #3fb950);
+    }
+
+    .bar-note {
+      margin-top: 6px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    @media print {
+      :root {
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --surface-2: #f6f8fa;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --muted: #57606a;
+      }
+      body { background: #fff; color: #1f2328; }
+      header.hero { background: #f6f8fa; }
+      nav.doc-nav, .actions, .toolbar, .stage-link { display: none !important; }
+      section.card, .kpi-card, .bug-card, .box, .bar-row { break-inside: avoid; page-break-inside: avoid; }
+    .bar-track { background: #e1e6ec; }
+      section.card.hidden-stage { display: block !important; }
+      code, pre.codebox { background: #eaeef2; color: #0550ae; }
+      .before { color: #cf222e; }
+      .after, .pill.ok { color: #1a7f37; border-color: #1a7f37; }
+    }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="doc-nav" aria-label="수정 작업 보고서 탐색">
+      <span class="nav-label">보고서 바로가기:</span>
+      <a href="./통합_수정_작업_보고.html">통합 수정 작업 보고</a>
+      <a href="./1차_수정_작업_보고.html">1차 수정 작업 보고</a>
+      <a href="./2차_수정_작업_보고.html">2차 수정 작업 보고</a>
+      <a href="./3차_수정_작업_보고.html" class="current">3차 수정 작업 보고</a>
+      <a href="./4차_수정_작업_보고.html">4차 수정 작업 보고</a>
+      <a href="./5차_수정_작업_보고.html">5차 수정 작업 보고</a>
+    </nav>
+    <header class="hero">
+      <div>
+        <h1>3차 수정 작업 보고 (Stage 5 · 그림자 · 클리핑 · 컨텍스트 폴백)</h1>
+        <p>2차 브라우저 플레이테스트에서 확인된 그림자 드로우콜 폭증(1,283콜)과 UI 압정 누출, 사용자 Chrome WebGL2 초기화 실패를 해결한 차수 보고서입니다.</p>
+        <div class="hero-meta">
+          <span class="pill">단계: Stage 5</span>
+          <span class="pill ok">Shadow Calls: 1,283 → 58~71 (-94.5%)</span>
+          <span class="pill ok">이동 중 FPS: 10 → 41~46 FPS</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" onclick="window.print()">PDF로 저장 / 인쇄 (Ctrl+P)</button>
+      </div>
+    </header>
+    
+    
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">Shadow Draw Calls</div><div class="kpi-value"><span class="before">1,257~1,283</span><span class="after">58~71</span></div><div class="kpi-sub">약 -94.5% 감소</div></div>
+      <div class="kpi-card"><div class="kpi-label">그림자 패스 수</div><div class="kpi-value"><span class="before">8 passes</span><span class="after">1 pass</span></div><div class="kpi-sub">직교 메인 2048 단일 패스 통합</div></div>
+      <div class="kpi-card"><div class="kpi-label">이동 · 점프 FPS</div><div class="kpi-value"><span class="before">10 FPS</span><span class="after">41~46 FPS</span></div><div class="kpi-sub">정지 시 60 FPS 유지</div></div>
+      <div class="kpi-card"><div class="kpi-label">콘솔 / UI 오류</div><div class="kpi-value"><span class="after">0건</span></div><div class="kpi-sub">scissor 클리핑 · Esc 토글 · WebGL2 3단계 폴백</div></div>
+    </div>
+    
+    <section class="card" data-stage="v3">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num">3차 수정</span> 그림자 패스 통합 · UI Scissor 클리핑 · Chrome WebGL2 폴백 (Stage 5)</h2>
+        
+      </div>
+      <div class="two-col">
+        <div class="box">
+          <h4>2차 테스트 및 사용자 환경 문제</h4>
+          <ul class="clean">
+            <li>메인(4캐스케이드) + 256×256 미니맵(4캐스케이드) = <strong>프레임당 8회 그림자 패스</strong>로 <code>Shadow: 1,257~1,283</code>콜 발생 및 이동 중 <strong>10 FPS</strong> 하락.</li>
+            <li>프롤로그 1 진입 시 호버된 메뉴 카드의 빨간 압정이 16:9 레터박스 상단 여백에 노출.</li>
+            <li><code>Escape</code> 키로 설정 창 열기 후 재입력 시 닫히지 않음.</li>
+            <li>사용자 Chrome에서 <code>powerPreference: 'high-performance'</code> 옵션 조합 거절로 <code>WebGL2 context could not be created</code> 발생.</li>
+          </ul>
+        </div>
+        <div class="box">
+          <h4>수정한 내용</h4>
+          <ul class="clean">
+            <li><code>WebGLRenderer.ts</code>: 미니맵 그림자 패스 및 9-tap PCF 샘플링 제거(<code>skipShadows = true</code>), 직교 메인 카메라를 <strong>플레이어 중심 단일 2048×2048 패스</strong>로 통합.</li>
+            <li><code>drawSprites()</code>에 16:9 영역 <code>gl.SCISSOR_TEST</code> 적용으로 레터박스 여백 돌출 차단.</li>
+            <li>WebGL2 컨텍스트 생성 3단계 폴백(<code>{alpha:false, antialias:false}</code> → 기본 → <code>failIfMajorPerformanceCaveat:false</code>) + <code>webglcontextcreationerror</code> 상세 메시지 출력 + 사전 캔버스 리사이즈.</li>
+            <li><code>main.ts</code>: <code>Escape</code> 키 <code>preventDefault()</code> 추가로 설정 토글 정상화.</li>
+          </ul>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr><th>실측 지표 (3차 브라우저 테스트)</th><th>수정 전 (2차 테스트)</th><th>3차 수정 후</th><th>변화량</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Shadow Draw Calls / frame</td><td><code>1,257 ~ 1,283</code> (8 passes)</td><td><strong><code>58 ~ 71</code> (1 pass)</strong></td><td><strong>약 -94.5% 감소</strong></td></tr>
+          <tr><td>이동 · 점프 중 FPS</td><td><code>10 FPS</code></td><td><strong><code>41 ~ 46 FPS</code></strong> (정지 <code>60 FPS</code>)</td><td><strong>4.1× ~ 4.6× 회복</strong></td></tr>
+          <tr><td>UI 압정 누출 / Esc 닫기</td><td>압정 돌출 / Esc 미닫힘</td><td><strong>클리핑 차단 / 열기·닫기 정상</strong></td><td>완전 해결 (에러 0건)</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+  
+</body>
+</html>

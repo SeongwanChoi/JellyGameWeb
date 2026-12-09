@@ -242,4 +242,12 @@ export class PlayerVisual {
       this.failed = true;
     }
   }
+
+  getDebugState(): { mode: MoveMode; time: number; rebinding: boolean } {
+    return {
+      mode: this.mode,
+      time: this.time,
+      rebinding: this.cloth.rebuildFrames() > 1,
+    };
+  }
 }

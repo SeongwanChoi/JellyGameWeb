@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>4차 수정 작업 보고 — 인게임 실플레이 버그 4종 수정 및 검증</title>
+  <style>
+    :root {
+      --bg: #0c111b;
+      --surface: #131b2b;
+      --surface-2: #1a2438;
+      --border: #2a3957;
+      --text: #e6edf7;
+      --muted: #98a8c3;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --danger: #f85149;
+      --purple: #bc8cff;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Segoe UI', system-ui, sans-serif;
+      line-height: 1.62;
+    }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 28px 22px 64px;
+    }
+
+    nav.doc-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      align-items: center;
+    }
+
+    nav.doc-nav .nav-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-right: 4px;
+    }
+
+    nav.doc-nav a {
+      text-decoration: none;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    nav.doc-nav a:hover { border-color: var(--accent); color: #fff; }
+    nav.doc-nav a.current {
+      background: rgba(88, 166, 255, 0.18);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    header.hero {
+      background: linear-gradient(135deg, #162238 0%, #101726 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 26px 28px;
+      margin-bottom: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .hero h1 { margin: 0 0 6px; font-size: 25px; letter-spacing: -0.02em; }
+    .hero p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    .hero-meta {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(88, 166, 255, 0.08);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .pill.ok { background: rgba(63, 185, 80, 0.14); border-color: rgba(63, 185, 80, 0.45); color: #7ee787; }
+    .pill.warn { background: rgba(210, 153, 34, 0.14); border-color: rgba(210, 153, 34, 0.45); color: #f2cc60; }
+
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 15px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .btn.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    .btn.primary:hover { background: #2c7bf0; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      align-items: center;
+    }
+
+    .toolbar-label { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 6px; }
+
+    .tab-btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .tab-btn.active {
+      background: rgba(88, 166, 255, 0.16);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .kpi-value { font-size: 21px; font-weight: 800; margin: 6px 0 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .before { color: var(--danger); text-decoration: line-through; font-size: 14.5px; margin-right: 6px; }
+    .after { color: var(--ok); }
+
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 20px;
+    }
+
+    section.card.hidden-stage { display: none; }
+
+    .stage-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stage-title { margin: 0; font-size: 18.5px; display: flex; align-items: center; gap: 10px; }
+
+    .stage-link {
+      font-size: 12.5px;
+      color: var(--accent);
+      text-decoration: none;
+      border: 1px solid rgba(88, 166, 255, 0.4);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+    .stage-link:hover { background: rgba(88, 166, 255, 0.14); }
+
+    .stage-num {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 800;
+      background: rgba(88, 166, 255, 0.18);
+      color: var(--accent);
+      border: 1px solid rgba(88, 166, 255, 0.4);
+    }
+
+    .stage-num.v4 { background: rgba(63, 185, 80, 0.18); color: #7ee787; border-color: rgba(63, 185, 80, 0.45); }
+    .stage-num.v5 { background: rgba(210, 153, 34, 0.2); color: #f2cc60; border-color: rgba(210, 153, 34, 0.5); }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+      margin-bottom: 14px;
+    }
+
+    .box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .box h4 { margin: 0 0 8px; font-size: 14px; color: #fff; }
+    ul.clean { margin: 0; padding-left: 18px; font-size: 13.5px; }
+    ul.clean li + li { margin-top: 6px; }
+
+    code {
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 12.5px;
+      background: rgba(110, 118, 129, 0.22);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #b9d7ff;
+    }
+
+    pre.codebox {
+      background: #0d131f;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #d0e2ff;
+      margin: 10px 0 0;
+    }
+
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+    th { background: var(--surface-2); color: #dce6f5; font-weight: 700; }
+
+    .bug-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; }
+
+    .bug-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--ok);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .bug-card h4 { margin: 0 0 8px; font-size: 15px; color: #fff; }
+    .bug-meta { font-size: 13px; margin: 4px 0; }
+    .bug-meta strong { color: #b9d7ff; }
+
+    .chart-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+    }
+
+    .bar-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .bar-row {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .bar-head span:last-child { color: var(--ok); }
+
+    .bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #388bfd, #3fb950);
+    }
+
+    .bar-note {
+      margin-top: 6px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    @media print {
+      :root {
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --surface-2: #f6f8fa;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --muted: #57606a;
+      }
+      body { background: #fff; color: #1f2328; }
+      header.hero { background: #f6f8fa; }
+      nav.doc-nav, .actions, .toolbar, .stage-link { display: none !important; }
+      section.card, .kpi-card, .bug-card, .box, .bar-row { break-inside: avoid; page-break-inside: avoid; }
+    .bar-track { background: #e1e6ec; }
+      section.card.hidden-stage { display: block !important; }
+      code, pre.codebox { background: #eaeef2; color: #0550ae; }
+      .before { color: #cf222e; }
+      .after, .pill.ok { color: #1a7f37; border-color: #1a7f37; }
+    }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="doc-nav" aria-label="수정 작업 보고서 탐색">
+      <span class="nav-label">보고서 바로가기:</span>
+      <a href="./통합_수정_작업_보고.html">통합 수정 작업 보고</a>
+      <a href="./1차_수정_작업_보고.html">1차 수정 작업 보고</a>
+      <a href="./2차_수정_작업_보고.html">2차 수정 작업 보고</a>
+      <a href="./3차_수정_작업_보고.html">3차 수정 작업 보고</a>
+      <a href="./4차_수정_작업_보고.html" class="current">4차 수정 작업 보고</a>
+      <a href="./5차_수정_작업_보고.html">5차 수정 작업 보고</a>
+    </nav>
+    <header class="hero">
+      <div>
+        <h1>4차 수정 작업 보고 (인게임 실플레이 버그 4종 수정)</h1>
+        <p>Player 모션 정지, 비-AI/AI Jelly 이동 애니메이션 불일치, 미니맵 화살표 미추적, 바닥 우유 접촉 미동작 등 4대 게임플레이 버그를 수정한 차수 보고서입니다.</p>
+        <div class="hero-meta">
+          <span class="pill">단계: 4차 수정</span>
+          <span class="pill ok">검증: verify_bugfixes.mjs PASS</span>
+          <span class="pill warn">자동 UI 테스트 도구: OP_TIMEOUT</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" onclick="window.print()">PDF로 저장 / 인쇄 (Ctrl+P)</button>
+      </div>
+    </header>
+    
+    
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">Player 애니메이션 (Bug 1)</div><div class="kpi-value"><span class="before">고정(rebinding)</span><span class="after">Walk/Jump 복구</span></div><div class="kpi-sub">Walk 0.6593m / Jump 1.4546m 변위</div></div>
+      <div class="kpi-card"><div class="kpi-label">Jelly 물리·모션 (Bug 2)</div><div class="kpi-value"><span class="before">31m 추락/정지</span><span class="after">안정화</span></div><div class="kpi-sub">접선 마찰 0.6 · capsules 충돌 · AI 1,950 step</div></div>
+      <div class="kpi-card"><div class="kpi-label">미니맵 화살표 (Bug 3)</div><div class="kpi-value"><span class="before">고정 위치</span><span class="after">29.15m 동기화</span></div><div class="kpi-sub">icons 루프 arrow 행렬 적용</div></div>
+      <div class="kpi-card"><div class="kpi-label">우유 접촉 축소 (Bug 4)</div><div class="kpi-value"><span class="before">Lv.2 미반응</span><span class="after">Lv.1 즉시 축소</span></div><div class="kpi-sub">캡슐 세그먼트 vs AABB/OBB 판정</div></div>
+    </div>
+    
+    <section class="card" data-stage="v4">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num v4">4차 수정</span> 인게임 실플레이 버그 4종 수정 및 검증</h2>
+        
+      </div>
+      <div class="bug-grid">
+        <div class="bug-card">
+          <h4>① Player 애니메이션 일절 미동작</h4>
+          <p class="bug-meta"><strong>원인:</strong> <code>Cloth.ts</code> <code>rebuildFrames()</code>가 남은 카운트 <code>this.remaining</code>(평소 0) 대신 설정 상수 <code>this.rebuild</code>(2)를 반환해 <code>PlayerVisual.ts</code>가 매 프레임 <code>rebinding = true</code>로 잠기며 <code>idle</code> 0프레임에 고정됨.</p>
+          <p class="bug-meta"><strong>수정:</strong> <code>rebuildFrames()</code> 반환값을 <code>this.remaining</code>으로 수정.</p>
+          <p class="bug-meta"><strong>검증:</strong> <code>rebinding: false</code> 전환 확인, Walk 최대 정점 변위 <code>0.6593m</code>, Jump <code>1.4546m</code> 확인.</p>
+        </div>
+        <div class="bug-card">
+          <h4>② 일부 Jelly 이동 시 애니메이션 미동작 (비-AI 미끄러짐 + AI 경계 정지)</h4>
+          <p class="bug-meta"><strong>원인:</strong> 애니메이션 없는 비-AI 정적 젤리 42개가 <code>PhysicsWorld.ts</code>에서 마찰력 0인 구체(및 <code>capsules</code> 누락)로 처리돼 쿠키/머신 위에서 미끄러지거나 추락함. 일부 AI 젤리는 NavMesh 경계 1틱 정지 시 <code>walkTime</code>이 초기화됨.</p>
+          <p class="bug-meta"><strong>수정:</strong> <code>resolveSphereWorld()</code>에 <strong>정지·운동 접선 마찰(<code>0.6</code>) + <code>footOffY</code> + <code>this.capsules</code> 충돌</strong> 추가. <code>Navigation.ts</code> 2차 슬라이딩 폴백 + <code>stopGrace = 3</code> 유예 적용.</p>
+          <p class="bug-meta"><strong>검증:</strong> 머신 위 31m 추락(젤리 35·36번) 완전 제거, 3초간 비-AI 젤리 안정화(<code>max XZ 0.9195m</code>) + AI 1,950 walking 스텝(<code>walkTime 2.980s</code>) 유지.</p>
+        </div>
+        <div class="bug-card">
+          <h4>③ 미니맵 화살표 위치가 Player와 불일치</h4>
+          <p class="bug-meta"><strong>원인:</strong> 화살표 ID(<code>arrowIds</code>)가 <code>world</code>가 아닌 <code>visual.minimap.icons[0]</code>에 속해 있으나, <code>WebGLRenderer.ts</code> <code>makeCalls()</code>의 <code>icons</code> 루프에 <code>arrow</code> 행렬 곱셈이 누락됨.</p>
+          <p class="bug-meta"><strong>수정:</strong> <code>icons</code> 타입에 <code>id: string</code> 추가 및 <code>icons</code> 루프에서 <code>this.arrowIds.has(icon.source.id)</code>일 때 <code>arrow</code> 행렬 곱셈 적용.</p>
+          <p class="bug-meta"><strong>검증:</strong> 화살표 아이콘 ID 매칭 및 플레이어 이동(<code>ΔXZ = 29.15m</code>)에 따른 화살표 월드 좌표 동기 이동(<code>29.15m</code>) 일치 확인.</p>
+        </div>
+        <div class="bug-card">
+          <h4>④ 바닥 우유에 닿았을 때 크기 축소·효과 미동작</h4>
+          <p class="bug-meta"><strong>원인:</strong> <code>PhysicsWorld.ts</code> <code>playerOverlapsMilk()</code>가 실제 발바닥(캡슐 최하단 <code>y - 0.75×scale</code>)이 아닌 중심 구(<code>touchRadius = 0.5×scale</code>)로 검사해 Lv.2~5에서 판정이 허공(<code>0.25×scale</code> 위)에 떠 우유에 닿지 않음.</p>
+          <p class="bug-meta"><strong>수정:</strong> <code>playerOverlapsMilk()</code>와 <code>playerOverlapsBox()</code>(푸딩 포함)를 <strong>실제 플레이어 캡슐 세그먼트 vs AABB/OBB 겹침 판정</strong>으로 교체.</p>
+          <p class="bug-meta"><strong>검증:</strong> Lv.2(<code>scale=6</code>) 플레이어가 <code>milk[0]</code> 접촉 시 <code>ShrinkStarted</code>, <code>MilkHidden</code> 이벤트와 함께 <code>Lv.1</code>로 즉시 축소 확인.</p>
+        </div>
+      </div>
+      <div class="box" style="margin-top: 14px;">
+        <h4>4차 수정 검증 요약</h4>
+        <ul class="clean">
+          <li><strong>Node 물리·애니메이션·화살표·우유 회귀 검증 (<code>verify_bugfixes.mjs</code>)</strong>: 5차 수정 이후 재실행에서도 4종 모두 통과 (<code>ALL_4_BUGFIX_ASSERTIONS_PASSED</code>).</li>
+          <li><strong>참고</strong>: 4차 시점 내장 <code>webview_browser</code> 도구는 <code>OP_TIMEOUT</code>으로 시각 실행이 보류되었고, 이후 사용자 로컬 Chrome 접속에서 발견된 흰 화면 문제는 <strong>5차 수정</strong>에서 근본 원인을 규명·해결했습니다.</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+  
+</body>
+</html>

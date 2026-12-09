@@ -173,6 +173,7 @@ interface JellyEntry {
   colliderOffset: Vec3;
   colliderRadius: number;
   colliderHalfH: number;
+  stopGrace: number;
 }
 
 interface MilkVolume {
@@ -453,7 +454,6 @@ export class PhysicsWorld {
   private readonly spawn: Vec3;
   private readonly gravity: Vec3;
   private readonly pushPower: number;
-  private readonly originalScale: number;
   private playerScale: number;
   private readonly baseRadius: number;
   private readonly baseHeight: number;
@@ -510,7 +510,6 @@ export class PhysicsWorld {
     this.pushPower = scene.pushPower;
 
     const pc = scene.playerCollider;
-    this.originalScale = scene.playerScale;
     this.playerScale = scene.playerScale;
     this.baseRadius = pc.radius;
     this.baseHeight = pc.height;
@@ -765,6 +764,7 @@ export class PhysicsWorld {
       colliderOffset,
       colliderRadius,
       colliderHalfH,
+      stopGrace: 0,
     });
   }
 
@@ -1122,8 +1122,14 @@ export class PhysicsWorld {
         jelly.rotation = motion.rotation;
         if (motion.walking) {
           jelly.walkTime = jelly.walking ? jelly.walkTime + seconds : 0;
+          jelly.walking = true;
+          entry.stopGrace = 3;
+        } else if (entry.stopGrace > 0 && jelly.walking) {
+          entry.stopGrace--;
+          jelly.walkTime += seconds;
+        } else {
+          jelly.walking = false;
         }
-        jelly.walking = motion.walking;
         if (this.report && motion.started) {
           this.report(entry.agent.isPatrol() ? 'PatrolDeparted' : 'WanderDeparted', i);
         }
@@ -1153,7 +1159,30 @@ export class PhysicsWorld {
     }
   }
 
-  private resolveSphereWorld(pos: Vec3, vel: Vec3, radius: number, damping: number): void {
+  private applyGroundContactResponse(vel: Vec3, nx: number, ny: number, nz: number, friction: number): void {
+    const vn = vel.x * nx + vel.y * ny + vel.z * nz;
+    if (vn >= 0) return;
+    vel.x -= nx * vn;
+    vel.y -= ny * vn;
+    vel.z -= nz * vn;
+    if (friction <= 0 || ny <= 0.35) return;
+
+    const tangentSpeed = Math.hypot(vel.x, vel.y, vel.z);
+    if (tangentSpeed <= 1e-8) return;
+    const stopImpulse = friction * Math.abs(vn);
+    if (tangentSpeed <= stopImpulse || (ny > 0.7 && tangentSpeed < 0.35 && friction >= 0.5)) {
+      vel.x = 0;
+      vel.y = 0;
+      vel.z = 0;
+    } else {
+      const scale = Math.max(0, 1 - stopImpulse / tangentSpeed);
+      vel.x *= scale;
+      vel.y *= scale;
+      vel.z *= scale;
+    }
+  }
+
+  private resolveSphereWorld(pos: Vec3, vel: Vec3, radius: number, damping: number, friction = 0): void {
     const damp = Math.exp(-damping * 0.02);
     vel.x *= damp;
     vel.y *= damp;
@@ -1184,14 +1213,28 @@ export class PhysicsWorld {
             pos.x += res.push.x;
             pos.y += res.push.y;
             pos.z += res.push.z;
-            const vn = vel.x * res.normal.x + vel.y * res.normal.y + vel.z * res.normal.z;
-            if (vn < 0) {
-              vel.x -= res.normal.x * vn;
-              vel.y -= res.normal.y * vn;
-              vel.z -= res.normal.z * vn;
-            }
+            this.applyGroundContactResponse(vel, res.normal.x, res.normal.y, res.normal.z, friction);
           }
         }
+      }
+    }
+
+    for (const cap of this.capsules) {
+      if (maxX < cap.minX || minX > cap.maxX || maxY < cap.minY || minY > cap.maxY || maxZ < cap.minZ || minZ > cap.maxZ) {
+        continue;
+      }
+      const { pB } = closestPointsSegmentSegment(pos, pos, cap.a, cap.b);
+      const dx = pos.x - pB.x, dy = pos.y - pB.y, dz = pos.z - pB.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      const sumR = radius + cap.radius;
+      if (distSq < sumR * sumR && distSq > 1e-12) {
+        const dist = Math.sqrt(distSq);
+        const pen = sumR - dist;
+        const nx = dx / dist, ny = dy / dist, nz = dz / dist;
+        pos.x += nx * pen;
+        pos.y += ny * pen;
+        pos.z += nz * pen;
+        this.applyGroundContactResponse(vel, nx, ny, nz, friction);
       }
     }
 
@@ -1221,12 +1264,7 @@ export class PhysicsWorld {
             pos.x += nx * pen;
             pos.y += ny * pen;
             pos.z += nz * pen;
-            const vn = vel.x * nx + vel.y * ny + vel.z * nz;
-            if (vn < 0) {
-              vel.x -= nx * vn;
-              vel.y -= ny * vn;
-              vel.z -= nz * vn;
-            }
+            this.applyGroundContactResponse(vel, nx, ny, nz, friction);
           }
         }
       }
@@ -1252,8 +1290,19 @@ export class PhysicsWorld {
         jelly.position.x += jelly.velocity.x * seconds;
         jelly.position.y += jelly.velocity.y * seconds;
         jelly.position.z += jelly.velocity.z * seconds;
-        const damping = entry.fluids.length > 0 ? this.chocolate[entry.fluids[0]].viscosity : 0.05;
-        this.resolveSphereWorld(jelly.position, jelly.velocity, Math.max(0.8, entry.colliderRadius), damping);
+        const inFluid = entry.fluids.length > 0;
+        const damping = inFluid ? this.chocolate[entry.fluids[0]].viscosity : 0.05;
+        const friction = inFluid ? 0 : 0.6;
+        const footOffY = entry.colliderOffset.y - entry.colliderHalfH;
+        const spherePos: Vec3 = {
+          x: jelly.position.x + entry.colliderOffset.x,
+          y: jelly.position.y + footOffY,
+          z: jelly.position.z + entry.colliderOffset.z,
+        };
+        this.resolveSphereWorld(spherePos, jelly.velocity, Math.max(0.8, entry.colliderRadius), damping, friction);
+        jelly.position.x = spherePos.x - entry.colliderOffset.x;
+        jelly.position.y = spherePos.y - footOffY;
+        jelly.position.z = spherePos.z - entry.colliderOffset.z;
       }
     }
 
@@ -1264,23 +1313,32 @@ export class PhysicsWorld {
       sp.position.x += sp.velocity.x * seconds;
       sp.position.y += sp.velocity.y * seconds;
       sp.position.z += sp.velocity.z * seconds;
-      this.resolveSphereWorld(sp.position, sp.velocity, sp.radius, 0.35);
+      this.resolveSphereWorld(sp.position, sp.velocity, sp.radius, 0.35, 0.25);
     }
   }
 
-  private playerOverlapsBox(playerPos: Vec3, playerR: number, obb: ObbShape): boolean {
-    return obbOverlapsSphere(obb, { x: playerPos.x, y: playerPos.y + playerR * 0.5, z: playerPos.z }, playerR);
+  private playerOverlapsBox(obb: ObbShape): boolean {
+    const { radius, halfCyl, skin } = this.getCapsuleDims();
+    return obbPushCapsule(obb, this.controllerPos, halfCyl, radius + skin, 0) !== null;
   }
 
-  private playerOverlapsMilk(playerPos: Vec3, playerR: number, bounds: MilkVolume['bounds']): boolean {
+  private playerOverlapsMilk(bounds: MilkVolume['bounds']): boolean {
     if (bounds.kind === 'box') {
-      return this.playerOverlapsBox(playerPos, playerR, bounds);
+      return this.playerOverlapsBox(bounds);
     }
-    const cx = clamp(playerPos.x, bounds.minX, bounds.maxX);
-    const cy = clamp(playerPos.y, bounds.minY, bounds.maxY);
-    const cz = clamp(playerPos.z, bounds.minZ, bounds.maxZ);
-    const dx = playerPos.x - cx, dy = playerPos.y - cy, dz = playerPos.z - cz;
-    return dx * dx + dy * dy + dz * dz <= playerR * playerR;
+    const { radius, halfCyl, skin } = this.getCapsuleDims();
+    const r = radius + skin;
+    const segBotY = this.controllerPos.y - halfCyl;
+    const segTopY = this.controllerPos.y + halfCyl;
+    const targetY = clamp(this.controllerPos.y, bounds.minY, bounds.maxY);
+    const testY = clamp(targetY, segBotY, segTopY);
+    const cx = clamp(this.controllerPos.x, bounds.minX, bounds.maxX);
+    const cy = clamp(testY, bounds.minY, bounds.maxY);
+    const cz = clamp(this.controllerPos.z, bounds.minZ, bounds.maxZ);
+    const dx = this.controllerPos.x - cx;
+    const dy = testY - cy;
+    const dz = this.controllerPos.z - cz;
+    return dx * dx + dy * dy + dz * dz <= r * r;
   }
 
   dispatchContacts(seconds: number, _playerRotation: Quat, game: Session): void {
@@ -1304,10 +1362,9 @@ export class PhysicsWorld {
       this.onScale = onScale;
     }
 
-    const touchRadius = Math.max(radius, this.playerScale / this.originalScale);
     for (let i = 0; i < this.milk.length; i++) {
       const vol = this.milk[i];
-      const overlaps = vol.contact.isVisible() && this.playerOverlapsMilk(pos, touchRadius, vol.bounds);
+      const overlaps = vol.contact.isVisible() && this.playerOverlapsMilk(vol.bounds);
       const ev = vol.contact.touch(overlaps, game.getState().level > 1);
       if (ev === MilkEvent.Consumed) {
         game.drinkMilk();
@@ -1319,7 +1376,7 @@ export class PhysicsWorld {
 
     for (let i = 0; i < this.pudding.length; i++) {
       const vol = this.pudding[i];
-      const overlaps = this.playerOverlapsBox(pos, touchRadius, vol.bounds);
+      const overlaps = this.playerOverlapsBox(vol.bounds);
       if (overlaps && !vol.touching) {
         vol.elapsed = 0;
         if (this.report) this.report('PuddingWiggle', i);

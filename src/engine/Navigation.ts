@@ -492,34 +492,47 @@ export class Navigation {
     let bestDistSq = Infinity;
     const seen = new Set<number>();
 
-    // Prefer triangles within vertical climb tolerance first so multi-level surfaces don't snap through floors
-    for (let gx = gx0; gx <= gx1; gx++) {
-      for (let gz = gz0; gz <= gz1; gz++) {
-        const cell = this.grid.get(`${gx},${gz}`);
-        if (!cell) continue;
-        for (const tIdx of cell) {
-          if (seen.has(tIdx)) continue;
-          seen.add(tIdx);
-          const tri = this.tris[tIdx];
-          if ((areaMask & (1 << tri.area)) === 0) continue;
-          if (Math.abs(tri.cy - startHit.closest.y) > this.climb + 2.5) continue;
-          const ia = tri.a * 3, ib = tri.b * 3, ic = tri.c * 3;
-          const cp = closestPointOnTriangle(
-            to,
-            this.verts[ia], this.verts[ia + 1], this.verts[ia + 2],
-            this.verts[ib], this.verts[ib + 1], this.verts[ib + 2],
-            this.verts[ic], this.verts[ic + 1], this.verts[ic + 2]
-          );
-          if (Math.abs(cp.y - startHit.closest.y) > clamp(this.climb * 2.5, 1.0, 3.0)) continue;
-          const dx = cp.x - to.x;
-          const dz = cp.z - to.z;
-          const dSq = dx * dx + dz * dz;
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq;
-            bestCp = cp;
+    const scan = (maxTriDelta: number, maxCpDelta: number) => {
+      seen.clear();
+      for (let gx = gx0; gx <= gx1; gx++) {
+        for (let gz = gz0; gz <= gz1; gz++) {
+          const cell = this.grid.get(`${gx},${gz}`);
+          if (!cell) continue;
+          for (const tIdx of cell) {
+            if (seen.has(tIdx)) continue;
+            seen.add(tIdx);
+            const tri = this.tris[tIdx];
+            if ((areaMask & (1 << tri.area)) === 0) continue;
+            if (Math.abs(tri.cy - startHit.closest.y) > maxTriDelta) continue;
+            const ia = tri.a * 3, ib = tri.b * 3, ic = tri.c * 3;
+            const cp = closestPointOnTriangle(
+              to,
+              this.verts[ia], this.verts[ia + 1], this.verts[ia + 2],
+              this.verts[ib], this.verts[ib + 1], this.verts[ib + 2],
+              this.verts[ic], this.verts[ic + 1], this.verts[ic + 2]
+            );
+            if (Math.abs(cp.y - startHit.closest.y) > maxCpDelta) continue;
+            const dx = cp.x - to.x;
+            const dz = cp.z - to.z;
+            const dSq = dx * dx + dyDiff(cp.y, to.y) * 0.1 + dz * dz;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              bestCp = cp;
+            }
           }
         }
       }
+    };
+
+    const dyDiff = (a: number, b: number) => {
+      const d = a - b;
+      return d * d;
+    };
+
+    // Prefer triangles within vertical climb tolerance first so multi-level surfaces don't snap through floors
+    scan(this.climb + 2.5, clamp(this.climb * 2.5, 1.0, 3.0));
+    if (!bestCp) {
+      scan(4.5, 4.0);
     }
 
     return bestCp ?? startHit.closest;

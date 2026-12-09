@@ -97,12 +97,28 @@ export interface SpriteQuad {
   tint: Vec4;
 }
 
+export interface RendererDebugFlags {
+  shadowsEnabled: boolean;
+  bloomEnabled: boolean;
+  minimapEnabled: boolean;
+}
+
 export interface RendererStats {
   drawCalls: number;
   shadowCalls: number;
   minimapCalls: number;
+  culledCalls: number;
+  totalCalls: number;
   triangles: number;
   hdrEnabled: boolean;
+  renderWidth: number;
+  renderHeight: number;
+  vramTexMB: number;
+  vramRtMB: number;
+  vramGeoMB: number;
+  gpuTimeMs: number | null;
+  gpuTimerSupported: boolean;
+  rendererName: string;
 }
 
 export interface VisualSettingsJson {
@@ -186,6 +202,7 @@ export interface VisualSettingsJson {
     maskUv?: JsonVec4;
     arrowIds: string[];
     icons: Array<{
+      id: string;
       layer: number;
       texture: string;
       srgb: boolean;
@@ -316,6 +333,7 @@ function blendFactor(gl: WebGL2RenderingContext, index: number, fallback: number
 
 export class MeshBuffer {
   readonly submeshes: Geometry['submeshes'];
+  readonly byteSize: number;
   boundsMin: Vec3 = { x: 0, y: 0, z: 0 };
   boundsMax: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly gl: WebGL2RenderingContext;
@@ -328,6 +346,7 @@ export class MeshBuffer {
     this.gl = gl;
     this.submeshes = geometry.submeshes;
     this.vertexCount = geometry.vertexCount;
+    this.byteSize = geometry.vertices.byteLength + geometry.indices.byteLength;
     this.boundsMin = { ...geometry.boundsMin };
     this.boundsMax = { ...geometry.boundsMax };
 
@@ -399,7 +418,12 @@ class GlProgram {
     this.gl = gl;
     const vs = this.compile(gl.VERTEX_SHADER, vertSrc, `${label}.vert`);
     const fs = this.compile(gl.FRAGMENT_SHADER, fragSrc, `${label}.frag`);
-    const prog = gl.createProgram()!;
+    const prog = gl.createProgram();
+    if (!prog) {
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      throw new Error(`GL program creation failed (${label}): context lost=${gl.isContextLost()}`);
+    }
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
@@ -415,7 +439,13 @@ class GlProgram {
 
   private compile(type: number, src: string, label: string): WebGLShader {
     const gl = this.gl;
-    const shader = gl.createShader(type)!;
+    if (gl.isContextLost()) {
+      throw new Error(`GL shader compile aborted (${label}): WebGL2 context lost`);
+    }
+    const shader = gl.createShader(type);
+    if (!shader) {
+      throw new Error(`GL shader creation failed (${label}): context lost=${gl.isContextLost()}`);
+    }
     gl.shaderSource(shader, src);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
@@ -658,9 +688,31 @@ export class WebGLRenderer {
 
   private readonly assetsById = new Map<string, CatalogAssetJson>();
   private readonly texCache = new Map<string, WebGLTexture>();
+  private readonly texPending = new Map<string, Promise<WebGLTexture | null>>();
   private readonly uiTexCache = new Map<string, WebGLTexture>();
+  private readonly uiTexPending = new Map<string, Promise<WebGLTexture | null>>();
   private readonly surfaceCache = new Map<string, Surface>();
+  private readonly surfacePending = new Map<string, Promise<Surface>>();
   private readonly meshCache = new Map<string, MeshBuffer>();
+  private readonly meshPending = new Map<string, Promise<MeshBuffer>>();
+  private uploadStats = {
+    gpuTexturesCreated: 0,
+    gpuUiTexturesCreated: 0,
+    gpuSurfacesCreated: 0,
+    gpuMeshesCreated: 0,
+  };
+  private debugFlags: RendererDebugFlags = {
+    shadowsEnabled: true,
+    bloomEnabled: true,
+    minimapEnabled: true,
+  };
+  private vramTexBytes = 0;
+  private vramGeoBytes = 0;
+  private readonly gpuTimerExt: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null = null;
+  private readonly gpuQueries: WebGLQuery[] = [];
+  private gpuTimerActive = false;
+  private lastGpuTimeMs: number | null = null;
+  private readonly rendererName: string = 'WebGL2';
 
   private skyTexture: WebGLTexture | null = null;
   private hasSky = false;
@@ -692,8 +744,18 @@ export class WebGLRenderer {
     drawCalls: 0,
     shadowCalls: 0,
     minimapCalls: 0,
+    culledCalls: 0,
+    totalCalls: 0,
     triangles: 0,
     hdrEnabled: false,
+    renderWidth: 0,
+    renderHeight: 0,
+    vramTexMB: 0,
+    vramRtMB: 0,
+    vramGeoMB: 0,
+    gpuTimeMs: null,
+    gpuTimerSupported: false,
+    rendererName: 'WebGL2',
   };
 
   private constructor(
@@ -787,6 +849,38 @@ export class WebGLRenderer {
     }
 
     this.minimapTarget.resize(this.map.width, this.map.height, true);
+    this.vramGeoBytes += this.spriteQuad.byteSize;
+
+    const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2') as {
+      TIME_ELAPSED_EXT?: number;
+      GPU_DISJOINT_EXT?: number;
+    } | null;
+    if (
+      timerExt &&
+      typeof timerExt.TIME_ELAPSED_EXT === 'number' &&
+      typeof timerExt.GPU_DISJOINT_EXT === 'number' &&
+      typeof gl.createQuery === 'function'
+    ) {
+      this.gpuTimerExt = {
+        TIME_ELAPSED_EXT: timerExt.TIME_ELAPSED_EXT,
+        GPU_DISJOINT_EXT: timerExt.GPU_DISJOINT_EXT,
+      };
+    }
+
+    const debugExt = gl.getExtension('WEBGL_debug_renderer_info') as { UNMASKED_RENDERER_WEBGL?: number } | null;
+    if (debugExt && typeof debugExt.UNMASKED_RENDERER_WEBGL === 'number') {
+      const name = gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL);
+      if (typeof name === 'string' && name.length > 0) {
+        this.rendererName = name;
+      }
+    } else {
+      const fallbackName = gl.getParameter(gl.RENDERER);
+      if (typeof fallbackName === 'string' && fallbackName.length > 0) {
+        this.rendererName = fallbackName;
+      }
+    }
+    this.lastStats.gpuTimerSupported = Boolean(this.gpuTimerExt);
+    this.lastStats.rendererName = this.rendererName;
   }
 
   static async create(
@@ -828,9 +922,17 @@ export class WebGLRenderer {
 
     const catalogJson = await content.loadJson<{ assets: CatalogAssetJson[] }>('map-assets.json');
     const renderer = new WebGLRenderer(gl, visual, useHdr, catalogJson.assets);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (gl.isContextLost()) {
+      throw new Error('WebGL2 셰이더 초기화 중 그래픽 컨텍스트가 유실되었습니다.');
+    }
 
     if (visual.sky) {
       await renderer.loadSky(content, visual.sky);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (gl.isContextLost()) {
+        throw new Error('환경맵 업로드 중 WebGL2 그래픽 컨텍스트가 유실되었습니다.');
+      }
     }
 
     // Load minimap icons and mask
@@ -871,10 +973,12 @@ export class WebGLRenderer {
       const c = readColor(icon.color);
       surf.base = srgbToLinear4(c.x, c.y, c.z, c.w);
       surf.albedo = await renderer.loadTextureFile(content, icon.texture, icon.srgb, 'Bilinear', gl.CLAMP_TO_EDGE, gl.CLAMP_TO_EDGE);
+      const iconMesh = new MeshBuffer(gl, geom);
+      renderer.vramGeoBytes += iconMesh.byteSize;
       renderer.icons.push({
         source: icon,
         model: convertMatrix(icon.localToWorld),
-        mesh: new MeshBuffer(gl, geom),
+        mesh: iconMesh,
         surface: surf,
       });
     }
@@ -985,6 +1089,7 @@ export class WebGLRenderer {
 
     this.skyTexture = tex;
     this.hasSky = true;
+    this.vramTexBytes += size * size * 6 * (this.hdrEnabled ? 8 : 4) * 1.333;
     const rawTint = readColor(env.tint);
     const tint = srgbToLinear3(rawTint.x, rawTint.y, rawTint.z);
     const midLinear = srgbToLinear3(0.5, 0.5, 0.5).x;
@@ -1000,13 +1105,31 @@ export class WebGLRenderer {
     if (!dynamic) {
       const cached = this.meshCache.get(meshFile);
       if (cached) return cached;
+      const pending = this.meshPending.get(meshFile);
+      if (pending) return pending;
     }
-    const geom = await content.loadGeometry(meshFile);
-    const mb = new MeshBuffer(this.gl, geom, dynamic);
+    const task = (async () => {
+      const geom = await content.loadGeometry(meshFile);
+      if (this.gl.isContextLost()) {
+        throw new Error('WebGL2 컨텍스트가 유실되어 메쉬 VBO를 생성할 수 없습니다.');
+      }
+      const mb = new MeshBuffer(this.gl, geom, dynamic);
+      this.uploadStats.gpuMeshesCreated++;
+      this.vramGeoBytes += mb.byteSize;
+      if (!dynamic) {
+        this.meshCache.set(meshFile, mb);
+      }
+      return mb;
+    })();
     if (!dynamic) {
-      this.meshCache.set(meshFile, mb);
+      this.meshPending.set(meshFile, task);
+      try {
+        return await task;
+      } finally {
+        this.meshPending.delete(meshFile);
+      }
     }
-    return mb;
+    return task;
   }
 
   private async loadTextureFile(
@@ -1021,46 +1144,81 @@ export class WebGLRenderer {
     const key = `${file}|${srgb ? 1 : 0}|${filter}|${wrapU}|${wrapV}`;
     const existing = this.texCache.get(key);
     if (existing) return existing;
+    const pending = this.texPending.get(key);
+    if (pending) return pending;
 
-    const img = await content.loadImage(file);
-    const gl = this.gl;
-    const tex = gl.createTexture()!;
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.texParameteri(
-      gl.TEXTURE_2D,
-      gl.TEXTURE_MIN_FILTER,
-      filter === 'Point' ? gl.NEAREST_MIPMAP_NEAREST : filter === 'Trilinear' ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR_MIPMAP_NEAREST
-    );
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === 'Point' ? gl.NEAREST : gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapU);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapV);
-    this.texCache.set(key, tex);
-    return tex;
+    const task = (async () => {
+      const img = await content.loadImage(file);
+      const gl = this.gl;
+      if (gl.isContextLost()) return null;
+      const tex = gl.createTexture();
+      if (!tex) return null;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_MIN_FILTER,
+        filter === 'Point' ? gl.NEAREST_MIPMAP_NEAREST : filter === 'Trilinear' ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR_MIPMAP_NEAREST
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === 'Point' ? gl.NEAREST : gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapU);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapV);
+      if (gl.isContextLost()) return null;
+      const w = img.naturalWidth || img.width || 0;
+      const h = img.naturalHeight || img.height || 0;
+      this.vramTexBytes += w * h * 4 * 1.333;
+      this.uploadStats.gpuTexturesCreated++;
+      this.texCache.set(key, tex);
+      return tex;
+    })();
+    this.texPending.set(key, task);
+    try {
+      return await task;
+    } finally {
+      this.texPending.delete(key);
+    }
   }
 
   async preloadUiTexture(content: ContentLoader, file: string): Promise<WebGLTexture | null> {
     if (!file) return null;
     const existing = this.uiTexCache.get(file);
     if (existing) return existing;
-    const img = await content.loadImage(file);
-    const gl = this.gl;
-    const tex = gl.createTexture()!;
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    this.uiTexCache.set(file, tex);
-    return tex;
+    const pending = this.uiTexPending.get(file);
+    if (pending) return pending;
+
+    const task = (async () => {
+      const img = await content.loadImage(file);
+      const gl = this.gl;
+      if (gl.isContextLost()) return null;
+      const tex = gl.createTexture();
+      if (!tex) return null;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      if (gl.isContextLost()) return null;
+      const w = img.naturalWidth || img.width || 0;
+      const h = img.naturalHeight || img.height || 0;
+      this.vramTexBytes += w * h * 4;
+      this.uploadStats.gpuUiTexturesCreated++;
+      this.uiTexCache.set(file, tex);
+      return tex;
+    })();
+    this.uiTexPending.set(file, task);
+    try {
+      return await task;
+    } finally {
+      this.uiTexPending.delete(file);
+    }
   }
 
   private async getCatalogTexture(content: ContentLoader, id: string, linear = false): Promise<WebGLTexture | null> {
@@ -1084,7 +1242,24 @@ export class WebGLRenderer {
     const cacheKey = id || `fallback:${item.textureFile}:${item.color.r}:${item.color.g}:${item.color.b}:${item.color.a}`;
     const cached = this.surfaceCache.get(cacheKey);
     if (cached) return cached;
+    const pending = this.surfacePending.get(cacheKey);
+    if (pending) return pending;
 
+    const task = this.buildMaterialSurface(content, item, id, cacheKey);
+    this.surfacePending.set(cacheKey, task);
+    try {
+      return await task;
+    } finally {
+      this.surfacePending.delete(cacheKey);
+    }
+  }
+
+  private async buildMaterialSurface(
+    content: ContentLoader,
+    item: MaterialDrawJson,
+    id: string,
+    cacheKey: string
+  ): Promise<Surface> {
     const surf = this.defaultSurface();
     const gl = this.gl;
     const asset = id ? this.assetsById.get(id) : undefined;
@@ -1101,7 +1276,10 @@ export class WebGLRenderer {
         wrapMode(gl, item.wrapU),
         wrapMode(gl, item.wrapV)
       );
-      this.surfaceCache.set(cacheKey, surf);
+      if (!gl.isContextLost()) {
+        this.uploadStats.gpuSurfacesCreated++;
+        this.surfaceCache.set(cacheKey, surf);
+      }
       return surf;
     }
 
@@ -1200,7 +1378,10 @@ export class WebGLRenderer {
     surf.liquidTiling = numVal('_Tiling', 1);
     surf.liquidSpeed = numVal('_Speed', 0);
 
-    this.surfaceCache.set(cacheKey, surf);
+    if (!gl.isContextLost()) {
+      this.uploadStats.gpuSurfacesCreated++;
+      this.surfaceCache.set(cacheKey, surf);
+    }
     return surf;
   }
 
@@ -1289,6 +1470,9 @@ export class WebGLRenderer {
     }
     for (const icon of this.icons) {
       let model = icon.model;
+      if (this.arrowIds.has(icon.source.id)) {
+        model = mat4Mul(arrow, model);
+      }
       calls.push({
         mesh: icon.mesh,
         surface: icon.surface,
@@ -1586,7 +1770,7 @@ export class WebGLRenderer {
     frame: RenderFrame,
     activeShadowCount: number,
     skipShadows = false
-  ): { draws: number; tris: number } {
+  ): { draws: number; tris: number; eligible: number; culled: number } {
     const gl = this.gl;
     target.bind();
     gl.depthMask(true);
@@ -1611,11 +1795,11 @@ export class WebGLRenderer {
     }
 
     const visible: RenderCall[] = [];
+    let eligible = 0;
     for (const call of calls) {
-      if (
-        (camera.mask & (1 << call.layer)) !== 0 &&
-        visibleInFrustum(call.mesh, mat4Mul(matrix, call.model), Math.abs(call.surface.displacement))
-      ) {
+      if ((camera.mask & (1 << call.layer)) === 0) continue;
+      eligible++;
+      if (visibleInFrustum(call.mesh, mat4Mul(matrix, call.model), Math.abs(call.surface.displacement))) {
         visible.push(call);
       }
     }
@@ -1654,7 +1838,7 @@ export class WebGLRenderer {
       tris += this.drawCall(call, frame, false, skipShadows);
     }
     gl.depthMask(true);
-    return { draws: visible.length, tris };
+    return { draws: visible.length, tris, eligible, culled: eligible - visible.length };
   }
 
   private renderBloom(): WebGLTexture | null {
@@ -1805,6 +1989,7 @@ export class WebGLRenderer {
     width: number,
     height: number
   ): void {
+    if (this.gl.isContextLost()) return;
     this.mainTarget.resize(width, height, true);
     this.advanceMinimap(frame.player, frame.delta);
 
@@ -1849,32 +2034,81 @@ export class WebGLRenderer {
     };
 
     const calls = this.makeCalls(items, surfaceLookup, frame);
-    const { shadowCalls, activeShadowCount } = this.renderShadows(calls, mainCam, frame);
-    const rMain = this.renderCamera(this.mainTarget, mainCam, calls, frame, activeShadowCount, false);
-    const rMini = this.renderCamera(this.minimapTarget, miniCam, calls, frame, 1, true);
-    const glow = this.renderBloom();
-    this.composite(this.mainTarget, width, height, !frame.hideMinimap, frame.previewLens, true, glow);
+    const { shadowCalls, activeShadowCount } = this.debugFlags.shadowsEnabled
+      ? this.renderShadows(calls, mainCam, frame)
+      : { shadowCalls: 0, activeShadowCount: 0 };
+    const rMain = this.renderCamera(
+      this.mainTarget,
+      mainCam,
+      calls,
+      frame,
+      activeShadowCount,
+      !this.debugFlags.shadowsEnabled
+    );
+    const rMini = this.debugFlags.minimapEnabled
+      ? this.renderCamera(this.minimapTarget, miniCam, calls, frame, 1, true)
+      : { draws: 0, tris: 0, eligible: 0, culled: 0 };
+    const glow = this.debugFlags.bloomEnabled ? this.renderBloom() : null;
+    this.composite(
+      this.mainTarget,
+      width,
+      height,
+      !frame.hideMinimap && this.debugFlags.minimapEnabled,
+      frame.previewLens,
+      true,
+      glow
+    );
 
+    const mb = 1024 * 1024;
     this.lastStats = {
       drawCalls: rMain.draws,
       shadowCalls,
       minimapCalls: rMini.draws,
+      culledCalls: rMain.culled,
+      totalCalls: rMain.eligible,
       triangles: rMain.tris + rMini.tris,
       hdrEnabled: this.hdrEnabled,
+      renderWidth: width,
+      renderHeight: height,
+      vramTexMB: this.vramTexBytes / mb,
+      vramRtMB: this.estimateRtBytes() / mb,
+      vramGeoMB: this.vramGeoBytes / mb,
+      gpuTimeMs: this.lastGpuTimeMs,
+      gpuTimerSupported: Boolean(this.gpuTimerExt),
+      rendererName: this.rendererName,
     };
   }
 
   clearScreen(width: number, height: number): void {
     const gl = this.gl;
+    if (gl.isContextLost()) return;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    this.lastStats = { drawCalls: 0, shadowCalls: 0, minimapCalls: 0, triangles: 0, hdrEnabled: this.hdrEnabled };
+    const mb = 1024 * 1024;
+    this.lastStats = {
+      drawCalls: 0,
+      shadowCalls: 0,
+      minimapCalls: 0,
+      culledCalls: 0,
+      totalCalls: 0,
+      triangles: 0,
+      hdrEnabled: this.hdrEnabled,
+      renderWidth: width,
+      renderHeight: height,
+      vramTexMB: this.vramTexBytes / mb,
+      vramRtMB: this.estimateRtBytes() / mb,
+      vramGeoMB: this.vramGeoBytes / mb,
+      gpuTimeMs: this.lastGpuTimeMs,
+      gpuTimerSupported: Boolean(this.gpuTimerExt),
+      rendererName: this.rendererName,
+    };
   }
 
   drawSprites(sprites: SpriteQuad[], canvasScale: Vec2, width: number, height: number): void {
     const gl = this.gl;
+    if (gl.isContextLost()) return;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
@@ -1918,6 +2152,85 @@ export class WebGLRenderer {
 
   getStats(): RendererStats {
     return this.lastStats;
+  }
+
+  registerExtraGeoBytes(bytes: number): void {
+    this.vramGeoBytes += bytes;
+  }
+
+  private estimateRtBytes(): number {
+    const colorBpp = this.hdrEnabled ? 8 : 4;
+    let total = 0;
+    if (this.mainTarget.width > 0) {
+      total += this.mainTarget.width * this.mainTarget.height * (colorBpp + 8);
+    }
+    if (this.minimapTarget.width > 0) {
+      total += this.minimapTarget.width * this.minimapTarget.height * (colorBpp + 8);
+    }
+    if (this.shadowTarget.width > 0) {
+      total += this.shadowTarget.width * this.shadowTarget.height * 4;
+    }
+    for (const level of this.pyramid) {
+      if (level.down.width > 0) total += level.down.width * level.down.height * colorBpp;
+      if (level.up.width > 0) total += level.up.width * level.up.height * colorBpp;
+    }
+    return total;
+  }
+
+  beginGpuTimer(): void {
+    this.pollGpuTimers();
+    const gl = this.gl;
+    if (!this.gpuTimerExt || gl.isContextLost() || this.gpuTimerActive || this.gpuQueries.length >= 6) return;
+    const query = gl.createQuery();
+    if (!query) return;
+    gl.beginQuery(this.gpuTimerExt.TIME_ELAPSED_EXT, query);
+    this.gpuQueries.push(query);
+    this.gpuTimerActive = true;
+  }
+
+  endGpuTimer(): void {
+    const gl = this.gl;
+    if (!this.gpuTimerExt || !this.gpuTimerActive) return;
+    if (!gl.isContextLost()) {
+      gl.endQuery(this.gpuTimerExt.TIME_ELAPSED_EXT);
+    }
+    this.gpuTimerActive = false;
+  }
+
+  private pollGpuTimers(): void {
+    const gl = this.gl;
+    if (!this.gpuTimerExt || gl.isContextLost() || this.gpuQueries.length === 0) return;
+    const disjoint = Boolean(gl.getParameter(this.gpuTimerExt.GPU_DISJOINT_EXT));
+    while (this.gpuQueries.length > 0) {
+      const q = this.gpuQueries[0];
+      const available = Boolean(gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE));
+      if (!available) break;
+      this.gpuQueries.shift();
+      if (!disjoint) {
+        const ns = Number(gl.getQueryParameter(q, gl.QUERY_RESULT));
+        if (Number.isFinite(ns) && ns >= 0) {
+          this.lastGpuTimeMs = ns / 1_000_000;
+        }
+      }
+      gl.deleteQuery(q);
+    }
+  }
+
+  getDebugFlags(): RendererDebugFlags {
+    return { ...this.debugFlags };
+  }
+
+  setDebugFlags(next: Partial<RendererDebugFlags>): void {
+    this.debugFlags = { ...this.debugFlags, ...next };
+  }
+
+  getUploadStats(): {
+    gpuTexturesCreated: number;
+    gpuUiTexturesCreated: number;
+    gpuSurfacesCreated: number;
+    gpuMeshesCreated: number;
+  } {
+    return { ...this.uploadStats };
   }
 }
 

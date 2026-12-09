@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2차 수정 작업 보고 — OpenGL → 네이티브 WebGL2 1:1 전면 재구현</title>
+  <style>
+    :root {
+      --bg: #0c111b;
+      --surface: #131b2b;
+      --surface-2: #1a2438;
+      --border: #2a3957;
+      --text: #e6edf7;
+      --muted: #98a8c3;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --danger: #f85149;
+      --purple: #bc8cff;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Segoe UI', system-ui, sans-serif;
+      line-height: 1.62;
+    }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 28px 22px 64px;
+    }
+
+    nav.doc-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      align-items: center;
+    }
+
+    nav.doc-nav .nav-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-right: 4px;
+    }
+
+    nav.doc-nav a {
+      text-decoration: none;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    nav.doc-nav a:hover { border-color: var(--accent); color: #fff; }
+    nav.doc-nav a.current {
+      background: rgba(88, 166, 255, 0.18);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    header.hero {
+      background: linear-gradient(135deg, #162238 0%, #101726 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 26px 28px;
+      margin-bottom: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .hero h1 { margin: 0 0 6px; font-size: 25px; letter-spacing: -0.02em; }
+    .hero p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    .hero-meta {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(88, 166, 255, 0.08);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .pill.ok { background: rgba(63, 185, 80, 0.14); border-color: rgba(63, 185, 80, 0.45); color: #7ee787; }
+    .pill.warn { background: rgba(210, 153, 34, 0.14); border-color: rgba(210, 153, 34, 0.45); color: #f2cc60; }
+
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 15px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .btn.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    .btn.primary:hover { background: #2c7bf0; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      align-items: center;
+    }
+
+    .toolbar-label { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 6px; }
+
+    .tab-btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .tab-btn.active {
+      background: rgba(88, 166, 255, 0.16);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .kpi-value { font-size: 21px; font-weight: 800; margin: 6px 0 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .before { color: var(--danger); text-decoration: line-through; font-size: 14.5px; margin-right: 6px; }
+    .after { color: var(--ok); }
+
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 20px;
+    }
+
+    section.card.hidden-stage { display: none; }
+
+    .stage-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stage-title { margin: 0; font-size: 18.5px; display: flex; align-items: center; gap: 10px; }
+
+    .stage-link {
+      font-size: 12.5px;
+      color: var(--accent);
+      text-decoration: none;
+      border: 1px solid rgba(88, 166, 255, 0.4);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+    .stage-link:hover { background: rgba(88, 166, 255, 0.14); }
+
+    .stage-num {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 800;
+      background: rgba(88, 166, 255, 0.18);
+      color: var(--accent);
+      border: 1px solid rgba(88, 166, 255, 0.4);
+    }
+
+    .stage-num.v4 { background: rgba(63, 185, 80, 0.18); color: #7ee787; border-color: rgba(63, 185, 80, 0.45); }
+    .stage-num.v5 { background: rgba(210, 153, 34, 0.2); color: #f2cc60; border-color: rgba(210, 153, 34, 0.5); }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+      margin-bottom: 14px;
+    }
+
+    .box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .box h4 { margin: 0 0 8px; font-size: 14px; color: #fff; }
+    ul.clean { margin: 0; padding-left: 18px; font-size: 13.5px; }
+    ul.clean li + li { margin-top: 6px; }
+
+    code {
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 12.5px;
+      background: rgba(110, 118, 129, 0.22);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #b9d7ff;
+    }
+
+    pre.codebox {
+      background: #0d131f;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #d0e2ff;
+      margin: 10px 0 0;
+    }
+
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+    th { background: var(--surface-2); color: #dce6f5; font-weight: 700; }
+
+    .bug-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; }
+
+    .bug-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--ok);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .bug-card h4 { margin: 0 0 8px; font-size: 15px; color: #fff; }
+    .bug-meta { font-size: 13px; margin: 4px 0; }
+    .bug-meta strong { color: #b9d7ff; }
+
+    .chart-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+    }
+
+    .bar-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .bar-row {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .bar-head span:last-child { color: var(--ok); }
+
+    .bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #388bfd, #3fb950);
+    }
+
+    .bar-note {
+      margin-top: 6px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    @media print {
+      :root {
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --surface-2: #f6f8fa;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --muted: #57606a;
+      }
+      body { background: #fff; color: #1f2328; }
+      header.hero { background: #f6f8fa; }
+      nav.doc-nav, .actions, .toolbar, .stage-link { display: none !important; }
+      section.card, .kpi-card, .bug-card, .box, .bar-row { break-inside: avoid; page-break-inside: avoid; }
+    .bar-track { background: #e1e6ec; }
+      section.card.hidden-stage { display: block !important; }
+      code, pre.codebox { background: #eaeef2; color: #0550ae; }
+      .before { color: #cf222e; }
+      .after, .pill.ok { color: #1a7f37; border-color: #1a7f37; }
+    }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="doc-nav" aria-label="수정 작업 보고서 탐색">
+      <span class="nav-label">보고서 바로가기:</span>
+      <a href="./통합_수정_작업_보고.html">통합 수정 작업 보고</a>
+      <a href="./1차_수정_작업_보고.html">1차 수정 작업 보고</a>
+      <a href="./2차_수정_작업_보고.html" class="current">2차 수정 작업 보고</a>
+      <a href="./3차_수정_작업_보고.html">3차 수정 작업 보고</a>
+      <a href="./4차_수정_작업_보고.html">4차 수정 작업 보고</a>
+      <a href="./5차_수정_작업_보고.html">5차 수정 작업 보고</a>
+    </nav>
+    <header class="hero">
+      <div>
+        <h1>2차 수정 작업 보고 (Stage 4 · WebGL2 1:1 전면 재구현)</h1>
+        <p>Three.js + Unity YAML/FBX 파싱 오차를 근본 해결하기 위해 검증된 OpenGL 참조 프로젝트(<code>JellyGame-OpenGL-main.zip</code>)를 네이티브 WebGL2 + TypeScript로 재구현한 차수 보고서입니다.</p>
+        <div class="hero-meta">
+          <span class="pill">단계: Stage 4</span>
+          <span class="pill ok">에셋: 708개 0에러 로딩</span>
+          <span class="pill ok">번들: 142.86 ~ 143.86 kB</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" onclick="window.print()">PDF로 저장 / 인쇄 (Ctrl+P)</button>
+      </div>
+    </header>
+    
+    
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">JS 번들 크기</div><div class="kpi-value"><span class="after">143.86 kB</span></div><div class="kpi-sub">gzip 47.66 ~ 48.10 kB (외부 3D 라이브러리 0)</div></div>
+      <div class="kpi-card"><div class="kpi-label">에셋 무결성</div><div class="kpi-value"><span class="after">708 / 708</span></div><div class="kpi-sub"># → __hash__ 치환 11건 포함 누락 0</div></div>
+      <div class="kpi-card"><div class="kpi-label">정지 상태 프레임</div><div class="kpi-value"><span class="after">60 FPS</span></div><div class="kpi-sub">HDR RGBA16F + HALF_FLOAT 큐브맵</div></div>
+      <div class="kpi-card"><div class="kpi-label">신규 발견 병목</div><div class="kpi-value"><span class="before">1,257~1,283</span></div><div class="kpi-sub">이동 중 Shadow 폭증 → 3차에서 해결</div></div>
+    </div>
+    
+    <section class="card" data-stage="v2">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num">2차 수정</span> OpenGL 기준 네이티브 WebGL2 1:1 전면 재구현 (Stage 4)</h2>
+        
+      </div>
+      <div class="two-col">
+        <div class="box">
+          <h4>전환 배경 및 로딩 블로커 해결</h4>
+          <ul class="clean">
+            <li>Three.js + FBX YAML 파싱의 구조적 오차(오브젝트 피벗/위치, 재질·셰이더 근사, UI 차이)를 근본 해결하기 위해 검증된 OpenGL 참조 소스(<code>JellyGame-OpenGL-main.zip</code>)를 <strong>네이티브 WebGL2 + TypeScript</strong>로 1:1 이식했습니다.</li>
+            <li>1차 브라우저 부트 테스트에서 <code>data/*#m_Mesh.jgm</code>의 <code>#</code>이 URL 프래그먼트로 처리돼 Vite가 <code>index.html</code>(<code>0x6f64213c</code>)을 반환하는 문제를 발견 → 추출·로더 양쪽을 <code>__hash__</code>로 치환해 708개 에셋 전부 0에러 로딩했습니다.</li>
+          </ul>
+        </div>
+        <div class="box">
+          <h4>적용된 아키텍처 최적화</h4>
+          <ul class="clean">
+            <li>외부 3D 라이브러리 제거 → 바이너리 <code>JGM1</code> 직독 로더(<code>JgmLoader.ts</code>) + GLSL ES 3.00 셰이더 7종(<code>Shaders.ts</code>).</li>
+            <li>253개 콜라이더(56,130 tris)와 NavMesh(4,195 tris, 9,149 정점)에 <strong>8m XZ 공간 해시 그리드</strong> 적용(<code>PhysicsWorld.ts</code>, <code>Navigation.ts</code>).</li>
+            <li><code>Cloth.ts</code>/<code>PlayerVisual.ts</code> 무할당 <code>Float32Array</code> 재사용, 16-동시성 프리로더(<code>ContentLoader.ts</code>), <code>RGBA16F</code>/<code>RGBA8</code> 자동 적응 + <code>HALF_FLOAT</code> 큐브맵, DPR 1.5 캡.</li>
+          </ul>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr><th>항목</th><th>기존 Three.js 프로토타입</th><th>2차 WebGL2 포팅 결과</th><th>개선 포인트</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>JS 번들 크기</td><td>Three.js + FBXLoader 포함 대규모 번들</td><td><strong><code>142.86 ~ 143.86 kB</code> (gzip <code>47.66 ~ 48.10 kB</code>)</strong></td><td>외부 3D 엔진 의존성 0</td></tr>
+          <tr><td>맵·UI·셰이더 일치도</td><td>피벗 오차 / Lambert 근사 / CSS UI</td><td><strong>원본 708개 에셋 · 7종 셰이더 1:1 일치</strong></td><td>에셋 누락 0건, 정지 상태 <code>60 FPS</code> (HDR RGBA16F)</td></tr>
+          <tr><td>2차 테스트 신규 발견 병목</td><td>-</td><td>이동·점프 시 <code>Shadow: 1,257~1,283</code>콜 → <strong>10 FPS</strong></td><td>→ 3차 수정으로 즉시 해소</td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section class="card">
+      <div class="stage-head"><h2 class="stage-title"><span class="stage-num">세부 내역</span> WebGL2 포팅 시 함께 설계된 런타임 최적화 8종</h2></div>
+      <table>
+        <thead><tr><th>영역</th><th>적용 내용</th><th>대상 파일</th></tr></thead>
+        <tbody>
+          <tr><td>엔진 &amp; 바이너리 포맷</td><td><code>JGM1</code> 리틀엔디안 직독 로더(48B 인터리브 VBO) + GLSL ES 3.00 셰이더 7종</td><td><code>JgmLoader.ts</code>, <code>Shaders.ts</code></td></tr>
+          <tr><td>물리 &amp; NavMesh 공간 해시</td><td>253개 콜라이더(56,130 tris) &amp; NavMesh(4,195 tris, 9,149 정점) 8m XZ 그리드 + MinHeap A* + Funnel</td><td><code>PhysicsWorld.ts</code>, <code>Navigation.ts</code></td></tr>
+          <tr><td>무할당 Cloth &amp; 부분 업로드</td><td>사전 할당 <code>Float32Array</code> 재사용 및 <code>gl.bufferSubData</code> 동적 VBO 갱신</td><td><code>Cloth.ts</code>, <code>PlayerVisual.ts</code></td></tr>
+          <tr><td>로딩·HDR·경로 정규화</td><td>16-동시성 프리로더, <code>RGBA16F</code>/<code>RGBA8</code> 폴백, DPR 1.5 캡, <code># → __hash__</code></td><td><code>ContentLoader.ts</code>, <code>WebGLRenderer.ts</code>, <code>main.ts</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+  
+</body>
+</html>

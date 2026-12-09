@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>5차 수정 작업 보고 — 셰이더 컴파일 후 흰 화면 · BGM만 재생 (GPU 중복 업로드 해결)</title>
+  <style>
+    :root {
+      --bg: #0c111b;
+      --surface: #131b2b;
+      --surface-2: #1a2438;
+      --border: #2a3957;
+      --text: #e6edf7;
+      --muted: #98a8c3;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --danger: #f85149;
+      --purple: #bc8cff;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Segoe UI', system-ui, sans-serif;
+      line-height: 1.62;
+    }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 28px 22px 64px;
+    }
+
+    nav.doc-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      align-items: center;
+    }
+
+    nav.doc-nav .nav-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-right: 4px;
+    }
+
+    nav.doc-nav a {
+      text-decoration: none;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    nav.doc-nav a:hover { border-color: var(--accent); color: #fff; }
+    nav.doc-nav a.current {
+      background: rgba(88, 166, 255, 0.18);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    header.hero {
+      background: linear-gradient(135deg, #162238 0%, #101726 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 26px 28px;
+      margin-bottom: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .hero h1 { margin: 0 0 6px; font-size: 25px; letter-spacing: -0.02em; }
+    .hero p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    .hero-meta {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(88, 166, 255, 0.08);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .pill.ok { background: rgba(63, 185, 80, 0.14); border-color: rgba(63, 185, 80, 0.45); color: #7ee787; }
+    .pill.warn { background: rgba(210, 153, 34, 0.14); border-color: rgba(210, 153, 34, 0.45); color: #f2cc60; }
+
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 15px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .btn.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    .btn.primary:hover { background: #2c7bf0; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      align-items: center;
+    }
+
+    .toolbar-label { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 6px; }
+
+    .tab-btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .tab-btn.active {
+      background: rgba(88, 166, 255, 0.16);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .kpi-value { font-size: 21px; font-weight: 800; margin: 6px 0 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .before { color: var(--danger); text-decoration: line-through; font-size: 14.5px; margin-right: 6px; }
+    .after { color: var(--ok); }
+
+    section.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 20px;
+    }
+
+    section.card.hidden-stage { display: none; }
+
+    .stage-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stage-title { margin: 0; font-size: 18.5px; display: flex; align-items: center; gap: 10px; }
+
+    .stage-link {
+      font-size: 12.5px;
+      color: var(--accent);
+      text-decoration: none;
+      border: 1px solid rgba(88, 166, 255, 0.4);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+    .stage-link:hover { background: rgba(88, 166, 255, 0.14); }
+
+    .stage-num {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 800;
+      background: rgba(88, 166, 255, 0.18);
+      color: var(--accent);
+      border: 1px solid rgba(88, 166, 255, 0.4);
+    }
+
+    .stage-num.v4 { background: rgba(63, 185, 80, 0.18); color: #7ee787; border-color: rgba(63, 185, 80, 0.45); }
+    .stage-num.v5 { background: rgba(210, 153, 34, 0.2); color: #f2cc60; border-color: rgba(210, 153, 34, 0.5); }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+      margin-bottom: 14px;
+    }
+
+    .box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .box h4 { margin: 0 0 8px; font-size: 14px; color: #fff; }
+    ul.clean { margin: 0; padding-left: 18px; font-size: 13.5px; }
+    ul.clean li + li { margin-top: 6px; }
+
+    code {
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 12.5px;
+      background: rgba(110, 118, 129, 0.22);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #b9d7ff;
+    }
+
+    pre.codebox {
+      background: #0d131f;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #d0e2ff;
+      margin: 10px 0 0;
+    }
+
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+    th { background: var(--surface-2); color: #dce6f5; font-weight: 700; }
+
+    .bug-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; }
+
+    .bug-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--ok);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .bug-card h4 { margin: 0 0 8px; font-size: 15px; color: #fff; }
+    .bug-meta { font-size: 13px; margin: 4px 0; }
+    .bug-meta strong { color: #b9d7ff; }
+
+    .chart-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+    }
+
+    .bar-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .bar-row {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .bar-head span:last-child { color: var(--ok); }
+
+    .bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #388bfd, #3fb950);
+    }
+
+    .bar-note {
+      margin-top: 6px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    @media print {
+      :root {
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --surface-2: #f6f8fa;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --muted: #57606a;
+      }
+      body { background: #fff; color: #1f2328; }
+      header.hero { background: #f6f8fa; }
+      nav.doc-nav, .actions, .toolbar, .stage-link { display: none !important; }
+      section.card, .kpi-card, .bug-card, .box, .bar-row { break-inside: avoid; page-break-inside: avoid; }
+    .bar-track { background: #e1e6ec; }
+      section.card.hidden-stage { display: block !important; }
+      code, pre.codebox { background: #eaeef2; color: #0550ae; }
+      .before { color: #cf222e; }
+      .after, .pill.ok { color: #1a7f37; border-color: #1a7f37; }
+    }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="doc-nav" aria-label="수정 작업 보고서 탐색">
+      <span class="nav-label">보고서 바로가기:</span>
+      <a href="./통합_수정_작업_보고.html">통합 수정 작업 보고</a>
+      <a href="./1차_수정_작업_보고.html">1차 수정 작업 보고</a>
+      <a href="./2차_수정_작업_보고.html">2차 수정 작업 보고</a>
+      <a href="./3차_수정_작업_보고.html">3차 수정 작업 보고</a>
+      <a href="./4차_수정_작업_보고.html">4차 수정 작업 보고</a>
+      <a href="./5차_수정_작업_보고.html" class="current">5차 수정 작업 보고</a>
+    </nav>
+    <header class="hero">
+      <div>
+        <h1>5차 수정 작업 보고 (GPU 중복 업로드 차단 · 청크 분산 · 컨텍스트 유실 복구)</h1>
+        <p>로컬호스트 실행 시 셰이더 컴파일 지연 후 흰 화면 + 좌상단 크래시 아이콘만 뜨고 BGM만 재생되던 <code>webglcontextlost</code> 원인을 규명·해결한 차수 보고서입니다.</p>
+        <div class="hero-meta">
+          <span class="pill">작성일: 2026-12-08 (5차 수정)</span>
+          <span class="pill ok">빌드: npm run build 통과 (1.52s · 148.83 kB)</span>
+          <span class="pill ok">검증: 4차·5차 스크립트 모두 PASS</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" onclick="window.print()">PDF로 저장 / 인쇄 (Ctrl+P)</button>
+      </div>
+    </header>
+    
+    
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">씬 재질 GPU 생성</div><div class="kpi-value"><span class="before">488회</span><span class="after">26회</span></div><div class="kpi-sub">-94.7% (In-flight surfacePending 적용)</div></div>
+      <div class="kpi-card"><div class="kpi-label">씬 텍스처 업로드 호출</div><div class="kpi-value"><span class="before">1,272회</span><span class="after">29개</span></div><div class="kpi-sub">-97.7% (+ 미니맵 2개 = 31, Mipmap 29)</div></div>
+      <div class="kpi-card"><div class="kpi-label">3D 메쉬 VBO 생성</div><div class="kpi-value"><span class="before">488+118</span><span class="after">218개</span></div><div class="kpi-sub">CPU 전용 117프레임 VBO 제외 + 중복 차단</div></div>
+      <div class="kpi-card"><div class="kpi-label">컨텍스트 유실 대응</div><div class="kpi-value"><span class="after">복구 UI 가드</span></div><div class="kpi-sub">BGM 중단 · <code>#boot-retry</code> · 자동 복구 가드</div></div>
+    </div>
+    
+    <section class="card" data-stage="v5">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num v5">5차 수정</span> 셰이더 컴파일 후 흰 화면 · BGM만 재생 (GPU 중복 업로드 / 컨텍스트 유실) 해결</h2>
+        
+      </div>
+      <div class="two-col">
+        <div class="box">
+          <h4>발견된 문제 및 원인 (Cache Stampede → WebGL Context Lost)</h4>
+          <ul class="clean">
+            <li><strong>증상</strong>: 로컬호스트 접속 후 셰이더 컴파일 단계에서 지연되다가 화면이 전체 흰색 + 좌상단 작은 회색 아이콘으로 바뀌고 타이틀 BGM만 재생됨.</li>
+            <li><strong>원인 1 — 비동기 병렬 호출 시 GPU 캐시 미작동</strong>: <code>main.ts</code>가 <code>Promise.all</code>로 <strong>488개</strong> <code>drawSources</code>의 재질/텍스처/메쉬 VBO를 동시에 호출했으나, <code>WebGLRenderer.ts</code>의 <code>surfaceCache</code>·<code>texCache</code>·<code>uiTexCache</code>·<code>meshCache</code>가 진행 중 <code>Promise</code>를 저장하지 않고 완료 후에만 저장함. 그 결과 고유 재질 26개/텍스처 30종/메쉬 151개임에도 <strong>재질 488회(18.8배), 텍스처 호출 1,272회, 메쉬 VBO 488회</strong>가 중복 생성·누수됨.</li>
+            <li><strong>원인 2 — 불필요한 CPU 전용 VBO + 동기 GPU 폭주</strong>: CPU 클로스 전용인 플레이어 클립 117프레임까지 <code>MeshBuffer</code>(VBO)로 업로드되었고, <code>WORLD_FRAG</code> 등 셰이더 5종 동기 컴파일 직후 수백 건의 <code>texImage2D</code> + <code>generateMipmap</code>이 한꺼번에 몰려 Windows TDR/Chrome GPU 프로세스가 컨텍스트를 강제 종료(<code>webglcontextlost</code>).</li>
+            <li><strong>원인 3 — 유실 이벤트 미처리</strong>: WebGL 컨텍스트 유실 후 호출되는 GL API는 예외를 던지지 않고 무시되므로, <code>bootstrap()</code>이 로딩창을 숨기고 BGM만 계속 재생함.</li>
+          </ul>
+        </div>
+        <div class="box">
+          <h4>수정한 내용</h4>
+          <ul class="clean">
+            <li><strong>In-flight Promise 캐싱 적용</strong> (<code>WebGLRenderer.ts</code>): <code>texPending</code>, <code>uiTexPending</code>, <code>surfacePending</code>, <code>meshPending</code> 맵을 도입해 첫 요청의 <code>Promise</code>를 <code>await</code> 전에 즉시 등록하여 동시 중복 GPU 생성 100% 차단 + <code>getUploadStats()</code> 카운터 추가.</li>
+            <li><strong>CPU 전용 vs GPU VBO 메쉬 분리</strong> (<code>main.ts</code>): <code>visual.idle/walk/jump</code> 117프레임과 정적 플레이어 메쉬는 RAM(<code>preloadMeshFiles</code>)에만 올리고, GPU VBO 생성 대상(<code>gpuMeshFiles</code>)은 실제 렌더용 <code>218</code>개로 제한.</li>
+            <li><strong>프레임 양보(<code>yield</code>) 및 청크 분산 업로드</strong> (<code>WebGLRenderer.ts</code>, <code>main.ts</code>): 셰이더 컴파일/큐브맵 직후 <code>setTimeout(0)</code>으로 양보하고, <code>runInBatches</code>(UI 12 / 재질 24 / 메쉬 16)로 GPU 업로드를 분할해 TDR 타임아웃 방지.</li>
+            <li><strong><code>webglcontextlost</code> · <code>webglcontextrestored</code> 복구 UI</strong> (<code>index.html</code>, <code>style.css</code>, <code>main.ts</code>, <code>WebGLRenderer.ts</code>): 모든 GL 진입부에 <code>gl.isContextLost()</code> 가드 추가, 유실 시 게임/오디오(BGM) 일시정지 + 안내 문구 및 <code>#boot-retry</code> 새로고침 버튼 표시(자동 복구 시 10초 무한리로드 방지 가드 포함).</li>
+          </ul>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr><th>검증 항목 (실제 <code>play.json</code> · <code>verify_5th_gpu_cache.mjs</code> 실측)</th><th>5차 수정 전 (병렬 중복)</th><th>5차 수정 후 (중복 차단 · 분리)</th><th>절감량 / 결과</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>씬 재질 Surface 생성 횟수</td><td><code>488회</code> (488 drawSources 병렬)</td><td><strong><code>26회</code></strong></td><td><strong>-462회 (-94.7%, 18.8배 감소)</strong></td></tr>
+          <tr><td>씬 텍스처 업로드 / Mipmap 호출</td><td><code>1,272회</code> 호출</td><td><strong><code>29개</code> (Mipmap 29 + 미니맵 2 = 총 31)</strong></td><td><strong>-97.7% 중복 업로드 제거</strong></td></tr>
+          <tr><td>3D 메쉬 VBO / VAO 생성</td><td><code>488 + 118</code> 불필요 프레임</td><td><strong><code>218개</code></strong> (VAO 218 / Buffer 436)</td><td><strong>CPU 전용 118개 + 중복 VBO 100% 제거</strong></td></tr>
+          <tr><td>컨텍스트 유실 시 안전 처리</td><td>에러 없이 흰 화면 + BGM 계속 재생</td><td><strong>BGM/루프 중단 + 안내·새로고침 UI</strong></td><td><code>contextLostGuarded: true</code> 검증 완료</td></tr>
+          <tr><td>프로덕션 빌드 &amp; 회귀 테스트</td><td>-</td><td><strong><code>npm run build</code> (1.52s · 148.83 kB)</strong></td><td>4차/5차 자동 검증 2종 <strong>모두 PASS</strong></td></tr>
+        </tbody>
+      </table>
+    </section>
+    <section class="card">
+      <div class="stage-head"><h2 class="stage-title"><span class="stage-num v5">검증 로그</span> 5차 수정 후 실제 빌드 및 자동 검증 출력</h2></div>
+      <pre class="codebox">1) npm run build (tsc && vite build)
+✓ 21 modules transformed.
+dist/index.html                   0.86 kB │ gzip:  0.46 kB
+dist/assets/index-DCQ8kZz1.css    1.36 kB │ gzip:  0.67 kB
+dist/assets/index-CUafD8yG.js   148.83 kB │ gzip: 49.75 kB
+✓ built in 1.52s
+
+2) verify_5th_gpu_cache.mjs (실제 public/content/play.json 488 drawSources 병렬 부하 시험)
+{
+  "drawSourcesCount": 488,
+  "terrainAndJellySourcesCount": 487,
+  "gpuMeshFilesCount": 218,
+  "uiFilesCount": 79,
+  "uniqueUiFilesCount": 79,
+  "uploadStats": {
+    "gpuTexturesCreated": 31,
+    "gpuUiTexturesCreated": 79,
+    "gpuSurfacesCreated": 26,
+    "gpuMeshesCreated": 218
+  },
+  "glCreatedAfterInit": { "textures": 108, "mipmaps": 29, "vaos": 218, "buffers": 436 },
+  "contextLostGuarded": true
+}
+ALL_5TH_GPU_CACHE_ASSERTIONS_PASSED
+
+3) verify_bugfixes.mjs (4차 버그 4종 회귀 검증)
+ALL_4_BUGFIX_ASSERTIONS_PASSED</pre>
+    </section>
+  </div>
+  
+</body>
+</html>

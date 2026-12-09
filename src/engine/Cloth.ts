@@ -144,7 +144,7 @@ export class Cloth {
   }
 
   rebuildFrames(): number {
-    return this.rebuild;
+    return this.remaining;
   }
 
   private clearMotion(): void {
