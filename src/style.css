@@ -52,8 +52,9 @@ body {
 }
 
 .boot-status {
-  font-size: 13px;
-  color: #e4c6a8;
+  font-size: 18px;
+  font-weight: 700;
+  color: #fff6e8;
   margin-bottom: 14px;
 }
 

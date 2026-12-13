@@ -122,7 +122,7 @@ async function bootstrap(): Promise<void> {
   });
 
   const content = new ContentLoader();
-  bootStatus.textContent = '매니페스트 불러오는 중...';
+  bootStatus.textContent = '로딩중';
 
   const [scene, presentation] = await Promise.all([
     content.loadJson<PlayFullJson>('play.json'),
@@ -151,6 +151,11 @@ async function bootstrap(): Promise<void> {
   for (const c of scene.colliders) {
     if (c.type === 'MeshCollider' && c.meshFile) preloadMeshFiles.add(c.meshFile);
   }
+  for (const m of scene.map.milk) {
+    if (m.collider.type === 'MeshCollider' && m.collider.meshFile) {
+      preloadMeshFiles.add(m.collider.meshFile);
+    }
+  }
   for (const clip of [scene.visual.idle, scene.visual.walk, scene.visual.jump]) {
     for (const f of clip.frames) preloadMeshFiles.add(f);
   }
@@ -166,10 +171,8 @@ async function bootstrap(): Promise<void> {
   await content.preloadBatch(preloadTasks, (done, total) => {
     const pct = Math.round((done / Math.max(1, total)) * 84);
     bootBar.style.width = `${pct}%`;
-    bootStatus.textContent = `에셋 로딩 중... (${done} / ${total})`;
   });
 
-  bootStatus.textContent = 'WebGL2 셰이더 컴파일 중...';
   bootBar.style.width = '86%';
   await yieldToBrowser();
 
@@ -186,7 +189,6 @@ async function bootstrap(): Promise<void> {
 
   const renderer = await WebGLRenderer.create(canvas, content, scene.visual);
 
-  bootStatus.textContent = 'UI 텍스처 GPU 업로드 중...';
   await runInBatches(
     uiFiles,
     12,
@@ -206,7 +208,6 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  bootStatus.textContent = '재질 및 텍스처 GPU 업로드 중...';
   const allDrawSources: DrawSourceJson[] = [
     scene.player,
     ...scene.world.map((w) => w.draw),
@@ -219,7 +220,6 @@ async function bootstrap(): Promise<void> {
   });
 
   const syncMeshCache = new Map<string, MeshBuffer>();
-  bootStatus.textContent = '3D 메쉬 VBO GPU 업로드 중...';
   await runInBatches(
     Array.from(gpuMeshFiles),
     16,
@@ -309,6 +309,8 @@ async function bootstrap(): Promise<void> {
   // Input state
   const heldKeys = new Set<string>();
   const pressedKeys = new Set<string>();
+  let lastHorizDir: -1 | 0 | 1 = 0;
+  let lastVertDir: -1 | 0 | 1 = 0;
   let pointerDown = false;
   let pointerJustPressed = false;
   let pointerPosSurface: Vec2 = { x: 0, y: 0 };
@@ -326,6 +328,10 @@ async function bootstrap(): Promise<void> {
     audio.unlock();
     if (!e.repeat) pressedKeys.add(e.code);
     heldKeys.add(e.code);
+    if (e.code === 'KeyD' || e.code === 'ArrowRight') lastHorizDir = 1;
+    else if (e.code === 'KeyA' || e.code === 'ArrowLeft') lastHorizDir = -1;
+    if (e.code === 'KeyW' || e.code === 'ArrowUp') lastVertDir = 1;
+    else if (e.code === 'KeyS' || e.code === 'ArrowDown') lastVertDir = -1;
     if (e.code === 'Tab' || e.code === 'Space' || e.code === 'Escape' || e.code.startsWith('Arrow')) {
       e.preventDefault();
     }
@@ -364,6 +370,8 @@ async function bootstrap(): Promise<void> {
     if (hidden) {
       heldKeys.clear();
       pressedKeys.clear();
+      lastHorizDir = 0;
+      lastVertDir = 0;
       pointerDown = false;
       ui.resetInput();
     }
@@ -373,6 +381,8 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('blur', () => {
     heldKeys.clear();
     pressedKeys.clear();
+    lastHorizDir = 0;
+    lastVertDir = 0;
     pointerDown = false;
     ui.resetInput();
   });
@@ -441,11 +451,13 @@ async function bootstrap(): Promise<void> {
     const input = createEmptyInput();
     const helpOpen = ui.getScreen() === Screen.Help;
     if (ui.acceptsGameInput()) {
-      const right = heldKeys.has('KeyD') || heldKeys.has('ArrowRight') ? 1 : 0;
-      const left = heldKeys.has('KeyA') || heldKeys.has('ArrowLeft') ? 1 : 0;
-      const up = heldKeys.has('KeyW') || heldKeys.has('ArrowUp') ? 1 : 0;
-      const down = heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? 1 : 0;
-      input.axes = { x: right - left, y: up - down };
+      const rightHeld = heldKeys.has('KeyD') || heldKeys.has('ArrowRight');
+      const leftHeld = heldKeys.has('KeyA') || heldKeys.has('ArrowLeft');
+      const upHeld = heldKeys.has('KeyW') || heldKeys.has('ArrowUp');
+      const downHeld = heldKeys.has('KeyS') || heldKeys.has('ArrowDown');
+      const axisX = rightHeld && leftHeld ? lastHorizDir : rightHeld ? 1 : leftHeld ? -1 : 0;
+      const axisY = upHeld && downHeld ? lastVertDir : upHeld ? 1 : downHeld ? -1 : 0;
+      input.axes = { x: axisX, y: axisY };
       input.jump = pressedKeys.has('Space');
       input.commands.setTarget = pressedKeys.has('KeyO');
       input.commands.reset = pressedKeys.has('KeyR');
@@ -465,7 +477,12 @@ async function bootstrap(): Promise<void> {
     }
 
     const status = game.getSession().getState();
-    if ((ui.playsGame() || helpOpen) && (status.outcome === Outcome.Success || status.outcome === Outcome.Failure)) {
+    if (
+      !restarting &&
+      command !== Command.Restart &&
+      (ui.playsGame() || helpOpen) &&
+      (status.outcome === Outcome.Success || status.outcome === Outcome.Failure)
+    ) {
       ui.showResult(status.stars);
     }
     audio.setFootsteps(
@@ -515,10 +532,7 @@ async function bootstrap(): Promise<void> {
         let model: Mat4 = new Float32Array(item.baseModel);
         let mesh = item.baseMesh;
         if (item.bodyId) {
-          const off = physics.bodyOffset(item.bodyId);
-          model[12] += off.x;
-          model[13] += off.y;
-          model[14] += off.z;
+          model = mat4Mul(physics.bodyTransform(item.bodyId), model);
         }
         if (item.scale) {
           model[13] -= status.scaleDepth;
@@ -570,7 +584,8 @@ async function bootstrap(): Promise<void> {
           pModel,
           gravity,
           game.getSession().isScaleBlending(),
-          game.isPaused()
+          game.isPaused(),
+          game.getPlayer().getJumpCount()
         );
         if (verts) playerDynamicMesh.updateVertices(verts);
       }

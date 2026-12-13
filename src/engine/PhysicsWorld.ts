@@ -10,7 +10,9 @@ import {
   mat4Scale,
   mat4TransformPoint,
   mat4Translate,
+  quatFromAxisAngle,
   quatInvert,
+  quatMul,
   quatNormalize,
   quatRotateVec3,
   vec3LenSq,
@@ -160,6 +162,7 @@ interface DynamicSphere {
   initial: Vec3;
   position: Vec3;
   velocity: Vec3;
+  rotation: Quat;
   radius: number;
   mass: number;
 }
@@ -176,8 +179,83 @@ interface JellyEntry {
   stopGrace: number;
 }
 
+export interface Point2D {
+  x: number;
+  z: number;
+}
+
+export function buildConvexHull2D(points: readonly Point2D[]): Point2D[] {
+  if (points.length < 3) return [];
+  const sorted = [...points].sort((a, b) => a.x - b.x || a.z - b.z);
+  const cross = (o: Point2D, a: Point2D, b: Point2D): number =>
+    (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
+
+  const lower: Point2D[] = [];
+  for (const pt of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], pt) <= 1e-9) {
+      lower.pop();
+    }
+    lower.push(pt);
+  }
+
+  const upper: Point2D[] = [];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const pt = sorted[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], pt) <= 1e-9) {
+      upper.pop();
+    }
+    upper.push(pt);
+  }
+
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+export function circleOverlapsConvexHull2D(
+  px: number,
+  pz: number,
+  radiusSq: number,
+  hull: readonly Point2D[]
+): boolean {
+  if (hull.length < 3) return false;
+  let inside = true;
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i];
+    const b = hull[(i + 1) % hull.length];
+    const ex = b.x - a.x;
+    const ez = b.z - a.z;
+    const dx = px - a.x;
+    const dz = pz - a.z;
+    if (ex * dz - ez * dx < 0) {
+      inside = false;
+      const lenSq = ex * ex + ez * ez;
+      if (lenSq > 1e-12) {
+        const t = clamp((dx * ex + dz * ez) / lenSq, 0, 1);
+        const cx = a.x + ex * t - px;
+        const cz = a.z + ez * t - pz;
+        if (cx * cx + cz * cz <= radiusSq) return true;
+      } else if (dx * dx + dz * dz <= radiusSq) {
+        return true;
+      }
+    }
+  }
+  return inside;
+}
+
 interface MilkVolume {
-  bounds: ObbShape | CapsuleShape | { kind: 'aabb'; minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number };
+  bounds:
+    | ObbShape
+    | CapsuleShape
+    | { kind: 'aabb'; minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number }
+    | {
+        kind: 'hull2d';
+        minX: number;
+        minY: number;
+        minZ: number;
+        maxX: number;
+        maxY: number;
+        maxZ: number;
+        hull: Point2D[];
+      };
   contact: MilkContact;
 }
 
@@ -534,7 +612,7 @@ export class PhysicsWorld {
     }
 
     if (scene.wholeMap && scene.map) {
-      this.loadMap(scene.map);
+      this.loadMap(scene.map, meshes);
     }
 
     for (const j of scene.jellies) {
@@ -552,6 +630,13 @@ export class PhysicsWorld {
     for (const c of scene.colliders) {
       if (c.type === 'MeshCollider' && c.meshFile) {
         meshFiles.add(c.meshFile);
+      }
+    }
+    if (scene.wholeMap && scene.map) {
+      for (const m of scene.map.milk) {
+        if (m.collider.type === 'MeshCollider' && m.collider.meshFile) {
+          meshFiles.add(m.collider.meshFile);
+        }
       }
     }
     const meshes = new Map<string, Geometry>();
@@ -584,15 +669,15 @@ export class PhysicsWorld {
   private addWorldShape(source: ColliderJson, meshes: Map<string, Geometry>): void {
     if (source.bodyId) {
       const model = convertMatrix(source.localToWorld);
-      const origin = { x: model[12], y: model[13], z: model[14] };
       const wScale = readVec3(source.worldScale);
       const maxS = Math.max(Math.abs(wScale.x), Math.abs(wScale.y), Math.abs(wScale.z));
       const pos = mat4TransformPoint(model, worldVector(source.center));
       const sphere: DynamicSphere = {
         bodyId: source.bodyId,
-        initial: { ...origin },
+        initial: { ...pos },
         position: { ...pos },
         velocity: { x: 0, y: 0, z: 0 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
         radius: source.radius * maxS,
         mass: Math.max(0.01, source.mass),
       };
@@ -659,7 +744,7 @@ export class PhysicsWorld {
     }
   }
 
-  private loadMap(map: PlayMapJson): void {
+  private loadMap(map: PlayMapJson, meshes: Map<string, Geometry>): void {
     this.navigation = new Navigation(map);
     this.templates = map.templates;
 
@@ -669,10 +754,38 @@ export class PhysicsWorld {
         this.milkRenderers.set(id, volIdx);
       }
       const c = item.collider;
-      let bounds: MilkVolume['bounds'];
+      let bounds: MilkVolume['bounds'] | null = null;
       if (c.type === 'BoxCollider') {
         bounds = makeObb(c);
-      } else {
+      } else if (c.type === 'MeshCollider' && c.meshFile) {
+        const geom = meshes.get(c.meshFile);
+        if (geom && geom.vertexCount > 0) {
+          const model = convertMatrix(c.localToWorld);
+          const pts: Point2D[] = new Array(geom.vertexCount);
+          let minX = Infinity, minY = Infinity, minZ = Infinity;
+          let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+          for (let i = 0; i < geom.vertexCount; i++) {
+            const b = i * VERTEX_STRIDE_FLOATS;
+            const v = mat4TransformPoint(model, {
+              x: geom.vertices[b],
+              y: geom.vertices[b + 1],
+              z: geom.vertices[b + 2],
+            });
+            pts[i] = { x: v.x, z: v.z };
+            if (v.x < minX) minX = v.x;
+            if (v.x > maxX) maxX = v.x;
+            if (v.y < minY) minY = v.y;
+            if (v.y > maxY) maxY = v.y;
+            if (v.z < minZ) minZ = v.z;
+            if (v.z > maxZ) maxZ = v.z;
+          }
+          const hull = buildConvexHull2D(pts);
+          if (hull.length >= 3) {
+            bounds = { kind: 'hull2d', minX, minY, minZ, maxX, maxY, maxZ, hull };
+          }
+        }
+      }
+      if (!bounds) {
         const bc = worldVector(c.boundsCenter);
         const bs = readVec3(c.boundsSize);
         bounds = {
@@ -1011,7 +1124,7 @@ export class PhysicsWorld {
     this.pendingAbsorb.length = 0;
   }
 
-  movePlayer(delta: Vec3, _seconds: number): MoveResult {
+  movePlayer(delta: Vec3, _seconds: number, allowGroundSnap = false): MoveResult {
     this.pendingAbsorb.length = 0;
     this.supportedByScale = false;
     const pushedSet = new Set<DynamicSphere>();
@@ -1039,14 +1152,15 @@ export class PhysicsWorld {
       scaleGround = scaleGround || res.scaleGround;
 
       if (step > 0.01 && (Math.abs(hx) > 1e-5 || Math.abs(hz) > 1e-5)) {
+        const stepDist = Math.hypot(hx, hz);
         const moved = Math.hypot(pos.x - prev.x, pos.z - prev.z);
-        if (moved < Math.hypot(hx, hz) * 0.55) {
+        if (moved < stepDist * 0.85) {
           const stepped = { x: prev.x + hx, y: prev.y + step, z: prev.z + hz };
           this.resolveAt(stepped, moveDir, pushedSet);
           stepped.y -= step;
           const downRes = this.resolveAt(stepped, moveDir, pushedSet);
           const steppedMoved = Math.hypot(stepped.x - prev.x, stepped.z - prev.z);
-          if (steppedMoved > moved + 0.01 && stepped.y <= prev.y + step + 0.02) {
+          if (downRes.grounded && steppedMoved > moved + 0.005 && stepped.y <= prev.y + step + 0.02) {
             pos.x = stepped.x;
             pos.y = stepped.y;
             pos.z = stepped.z;
@@ -1070,13 +1184,29 @@ export class PhysicsWorld {
       this.checkJellyTouch(pos);
     }
 
-    // Ground probe slightly below skin if moving downward to maintain stable grounded state
+    // Ground probe / downward slope snap when moving downward
     if (!grounded && delta.y <= 0) {
-      const probe = { x: pos.x, y: pos.y - 0.06 * this.playerScale, z: pos.z };
-      const probeRes = this.resolveAt(probe, moveDir, pushedSet);
-      if (probeRes.grounded) {
-        grounded = true;
-        if (probeRes.scaleGround) scaleGround = true;
+      if (allowGroundSnap) {
+        const snapDist = Math.min(step, 0.22 * this.playerScale);
+        const probe = { x: pos.x, y: pos.y - snapDist, z: pos.z };
+        const probeRes = this.resolveAt(probe, moveDir, pushedSet);
+        if (
+          probeRes.grounded &&
+          probe.y <= pos.y + 0.01 &&
+          probe.y >= pos.y - snapDist - 0.01 &&
+          Math.hypot(probe.x - pos.x, probe.z - pos.z) < 0.08 * this.playerScale
+        ) {
+          pos.y = Math.min(pos.y, probe.y);
+          grounded = true;
+          if (probeRes.scaleGround) scaleGround = true;
+        }
+      } else {
+        const probe = { x: pos.x, y: pos.y - 0.06 * this.playerScale, z: pos.z };
+        const probeRes = this.resolveAt(probe, moveDir, pushedSet);
+        if (probeRes.grounded) {
+          grounded = true;
+          if (probeRes.scaleGround) scaleGround = true;
+        }
       }
     }
 
@@ -1307,6 +1437,8 @@ export class PhysicsWorld {
     }
 
     for (const sp of this.dynamicSpheres) {
+      const prevX = sp.position.x;
+      const prevZ = sp.position.z;
       sp.velocity.x += this.gravity.x * seconds;
       sp.velocity.y += this.gravity.y * seconds;
       sp.velocity.z += this.gravity.z * seconds;
@@ -1314,6 +1446,13 @@ export class PhysicsWorld {
       sp.position.y += sp.velocity.y * seconds;
       sp.position.z += sp.velocity.z * seconds;
       this.resolveSphereWorld(sp.position, sp.velocity, sp.radius, 0.35, 0.25);
+      const dx = sp.position.x - prevX;
+      const dz = sp.position.z - prevZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 1e-6) {
+        const dq = quatFromAxisAngle({ x: dz, y: 0, z: -dx }, dist / Math.max(0.01, sp.radius));
+        sp.rotation = quatNormalize(quatMul(dq, sp.rotation));
+      }
     }
   }
 
@@ -1330,6 +1469,26 @@ export class PhysicsWorld {
     const r = radius + skin;
     const segBotY = this.controllerPos.y - halfCyl;
     const segTopY = this.controllerPos.y + halfCyl;
+
+    if (bounds.kind === 'hull2d') {
+      const px = this.controllerPos.x;
+      const pz = this.controllerPos.z;
+      if (
+        px + r < bounds.minX || px - r > bounds.maxX ||
+        pz + r < bounds.minZ || pz - r > bounds.maxZ ||
+        segTopY + r < bounds.minY || segBotY - r > bounds.maxY
+      ) {
+        return false;
+      }
+      const targetY = clamp(this.controllerPos.y, bounds.minY, bounds.maxY);
+      const testY = clamp(targetY, segBotY, segTopY);
+      const cy = clamp(testY, bounds.minY, bounds.maxY);
+      const dy = testY - cy;
+      const horizRSq = r * r - dy * dy;
+      if (horizRSq < 0) return false;
+      return circleOverlapsConvexHull2D(px, pz, horizRSq, bounds.hull);
+    }
+
     const targetY = clamp(this.controllerPos.y, bounds.minY, bounds.maxY);
     const testY = clamp(targetY, segBotY, segTopY);
     const cx = clamp(this.controllerPos.x, bounds.minX, bounds.maxX);
@@ -1472,6 +1631,15 @@ export class PhysicsWorld {
       y: sp.position.y - sp.initial.y,
       z: sp.position.z - sp.initial.z,
     };
+  }
+
+  bodyTransform(id: string): Mat4 {
+    const sp = this.dynamicById.get(id);
+    if (!sp) return mat4Identity();
+    const toOrigin = mat4Translate({ x: -sp.initial.x, y: -sp.initial.y, z: -sp.initial.z });
+    const rot = mat4FromQuat(sp.rotation);
+    const toPos = mat4Translate(sp.position);
+    return mat4Mul(toPos, mat4Mul(rot, toOrigin));
   }
 
   getJellies(): readonly Jelly[] {

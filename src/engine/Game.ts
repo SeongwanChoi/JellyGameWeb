@@ -41,10 +41,15 @@ export function createEmptyInput(): GameInput {
   };
 }
 
-function stepAxis(current: number, requested: number, delta: number): number {
-  if (current * requested < 0) current = 0;
+const AXIS_ACCEL_RATE = 14;
+const AXIS_DECEL_RATE = 20;
+
+export function stepAxis(current: number, requested: number, delta: number): number {
+  if (requested !== 0 && current * requested < 0) current = 0;
+  const rate = requested === 0 ? AXIS_DECEL_RATE : AXIS_ACCEL_RATE;
   const distance = requested - current;
-  return current + clamp(distance, -3 * delta, 3 * delta);
+  const next = current + clamp(distance, -rate * delta, rate * delta);
+  return requested === 0 && Math.abs(next) < 0.02 ? 0 : next;
 }
 
 const FramePhase = {
@@ -127,7 +132,7 @@ export class Game {
       y: this.motor.getPosition().y + this.cameraOffset.y,
       z: this.motor.getPosition().z + this.cameraOffset.z,
     };
-    this.smoothSeconds = scene.cameraSmooth;
+    this.smoothSeconds = Math.min(scene.cameraSmooth, 0.16);
   }
 
   static async create(content: ContentLoader, scene: PlaySceneGameJson, seed: number, report?: EventSink): Promise<Game> {
@@ -146,7 +151,7 @@ export class Game {
       } : { x: 0, y: 0, z: 0, w: 1 },
       this.scene.playerGravity,
       this.scene.terminalSpeed,
-      this.scene.rotateSpeed
+      Math.max(this.scene.rotateSpeed, 18)
     );
   }
 
@@ -171,11 +176,12 @@ export class Game {
   }
 
   async restart(seed: number): Promise<void> {
-    this.world = await PhysicsWorld.create(this.content, this.scene, this.report, seed);
     this.session.restart(seed);
     this.clock.reset();
     this.paused = false;
     this.inputAxes = { x: 0, y: 0 };
+    this.world = await PhysicsWorld.create(this.content, this.scene, this.report, seed);
+    this.clock.reset();
     this.placePlayer(worldVector(this.scene.spawn));
   }
 
@@ -238,6 +244,7 @@ export class Game {
               y: stepAxis(this.inputAxes.y, input.axes.y, delta),
             };
             const before = this.motor.getMode();
+            const beforeJumps = this.motor.getJumpCount();
             const st = this.session.getState();
             this.motor.update(
               delta,
@@ -245,11 +252,14 @@ export class Game {
               this.cameraRotation,
               st.moveSpeed,
               st.jumpForce,
-              (disp) => this.world.movePlayer(disp, delta)
+              (disp, allowGroundSnap) => this.world.movePlayer(disp, delta, allowGroundSnap)
             );
-            if (before !== this.motor.getMode()) {
+            const after = this.motor.getMode();
+            if (this.motor.getJumpCount() !== beforeJumps) {
+              this.emit('Jump', 0);
+            } else if (before !== after) {
               const names = ['Idle', 'Move', 'Jump'];
-              this.emit(names[this.motor.getMode()], 0);
+              this.emit(names[after], 0);
             }
             this.session.update(delta, input.commands, suspendTimer);
             const updated: Status = this.session.getState();

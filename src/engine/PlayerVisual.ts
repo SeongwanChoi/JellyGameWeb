@@ -84,6 +84,7 @@ export class PlayerVisual {
   private hasBlendFrom = false;
   private mode: MoveMode = MoveMode.Idle;
   private motorMode: MoveMode = MoveMode.Idle;
+  private lastJumpCount = 0;
   private time = 0;
   private transition = 0;
   private wasScaling = false;
@@ -154,10 +155,11 @@ export class PlayerVisual {
     }
   }
 
-  update(next: MoveMode, delta: number, model: Mat4, gravity: Vec3, scaling: boolean, paused: boolean): Float32Array | null {
+  update(next: MoveMode, delta: number, model: Mat4, gravity: Vec3, scaling: boolean, paused: boolean, jumpCount = 0): Float32Array | null {
     if (paused) return null;
 
-    const jumpTriggered = next === MoveMode.Jump && this.motorMode !== MoveMode.Jump;
+    const jumpTriggered = (next === MoveMode.Jump && this.motorMode !== MoveMode.Jump) || jumpCount !== this.lastJumpCount;
+    this.lastJumpCount = jumpCount;
     this.motorMode = next;
     if (!jumpTriggered) {
       if (this.mode === MoveMode.Jump && this.time + delta < this.exitTime(this.mode)) {
@@ -170,7 +172,7 @@ export class PlayerVisual {
       }
     }
 
-    if (next !== this.mode) {
+    if (next !== this.mode || jumpTriggered) {
       this.blendFromBuf.set(this.poseBuf);
       this.hasBlendFrom = true;
       this.transition = this.visual.playerTransitions?.[this.mode]?.blendSeconds ?? 0.25;
@@ -228,6 +230,7 @@ export class PlayerVisual {
     this.hasBlendFrom = false;
     this.mode = MoveMode.Idle;
     this.motorMode = MoveMode.Idle;
+    this.lastJumpCount = 0;
     this.wasScaling = false;
     this.time = 0;
     this.transition = 0;

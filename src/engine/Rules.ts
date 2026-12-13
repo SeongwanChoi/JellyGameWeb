@@ -659,6 +659,10 @@ export interface MotionInput {
   jump: boolean;
 }
 
+const JUMP_BUFFER_SECONDS = 0.12;
+const COYOTE_TIME_SECONDS = 0.10;
+const AXIS_DEADZONE = 0.02;
+
 export class PlayerMotor {
   private position: Vec3;
   private rotation: Quat;
@@ -668,6 +672,9 @@ export class PlayerMotor {
   private verticalSpeed = 0;
   private grounded = false;
   private mode: MoveMode = MoveMode.Idle;
+  private jumpBufferTimer = 0;
+  private coyoteTimer = 0;
+  private jumpCount = 0;
 
   constructor(position: Vec3, rotation: Quat, gravity: number, terminal: number, rotateSpeed: number) {
     this.position = { ...position };
@@ -693,62 +700,92 @@ export class PlayerMotor {
     return this.verticalSpeed;
   }
 
+  getJumpCount(): number {
+    return this.jumpCount;
+  }
+
   update(
     seconds: number,
     input: MotionInput,
     unityCameraRotation: Quat,
     speed: number,
     jumpForce: number,
-    move: (delta: Vec3) => MoveResult
+    move: (delta: Vec3, allowGroundSnap: boolean) => MoveResult
   ): void {
     if (seconds <= 0) return;
 
-    const moving = input.axes.x * input.axes.x + input.axes.y * input.axes.y > 0.001;
-    if (this.mode === MoveMode.Move) {
-      if (input.jump && this.grounded) {
-        this.mode = MoveMode.Jump;
-        this.verticalSpeed = jumpForce;
-        return;
-      }
-      if (!moving) {
-        this.mode = MoveMode.Idle;
-        this.verticalSpeed = 0;
-        return;
-      }
+    this.jumpBufferTimer = input.jump ? JUMP_BUFFER_SECONDS : Math.max(0, this.jumpBufferTimer - seconds);
+    this.coyoteTimer = this.grounded ? COYOTE_TIME_SECONDS : Math.max(0, this.coyoteTimer - seconds);
+
+    const inputMag = Math.min(1, Math.hypot(input.axes.x, input.axes.y));
+    const moving = inputMag > AXIS_DEADZONE;
+    const wasGrounded = this.grounded;
+    let launchedJump = false;
+
+    if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+      this.mode = MoveMode.Jump;
+      this.verticalSpeed = jumpForce;
+      this.grounded = false;
+      this.jumpBufferTimer = 0;
+      this.coyoteTimer = 0;
+      this.jumpCount++;
+      launchedJump = true;
+    } else if (this.mode !== MoveMode.Jump) {
+      this.mode = moving ? MoveMode.Move : MoveMode.Idle;
     }
 
-    if (this.grounded && this.verticalSpeed < 0) {
+    if (!launchedJump && this.grounded && this.verticalSpeed < 0) {
       this.verticalSpeed = -2;
     }
     this.verticalSpeed = Math.max(this.terminal, this.verticalSpeed + this.gravity * seconds);
 
     let direction: Vec3 =
       this.mode === MoveMode.Idle ? { x: 0, y: 0, z: 0 } : cameraInput(unityCameraRotation, input.axes);
+    const horizSpeed = this.mode === MoveMode.Idle ? 0 : speed * inputMag;
     if (vec3LenSq(direction) > 1e-10) {
       direction = vec3Normalize(direction);
       const target = quatLookRotation(direction, { x: 0, y: 1, z: 0 });
       this.rotation = quatSlerp(this.rotation, target, Math.min(1, this.rotateSpeed * seconds));
     }
 
-    const result = move({
-      x: direction.x * speed * seconds,
-      y: this.verticalSpeed * seconds,
-      z: direction.z * speed * seconds,
-    });
+    const allowGroundSnap = wasGrounded && !launchedJump && this.mode !== MoveMode.Jump;
+    const result = move(
+      {
+        x: direction.x * horizSpeed * seconds,
+        y: this.verticalSpeed * seconds,
+        z: direction.z * horizSpeed * seconds,
+      },
+      allowGroundSnap
+    );
     this.position = result.position;
-    const wasGrounded = this.grounded;
     this.grounded = result.grounded;
 
-    if (this.mode === MoveMode.Jump && this.verticalSpeed < 0 && this.grounded) {
-      this.mode = MoveMode.Idle;
+    if (result.ceiling && this.verticalSpeed > 0) {
       this.verticalSpeed = 0;
-    } else if (this.mode === MoveMode.Idle) {
-      if (input.jump && wasGrounded) {
+    }
+    if (this.grounded) {
+      this.coyoteTimer = COYOTE_TIME_SECONDS;
+    }
+
+    if (this.mode === MoveMode.Jump && this.verticalSpeed < 0 && this.grounded) {
+      if (this.jumpBufferTimer > 0) {
         this.mode = MoveMode.Jump;
         this.verticalSpeed = jumpForce;
-      } else if (moving) {
-        this.mode = MoveMode.Move;
+        this.grounded = false;
+        this.jumpBufferTimer = 0;
+        this.coyoteTimer = 0;
+        this.jumpCount++;
+      } else {
+        this.mode = moving ? MoveMode.Move : MoveMode.Idle;
+        this.verticalSpeed = 0;
       }
+    } else if (this.mode !== MoveMode.Jump && this.grounded && this.jumpBufferTimer > 0) {
+      this.mode = MoveMode.Jump;
+      this.verticalSpeed = jumpForce;
+      this.grounded = false;
+      this.jumpBufferTimer = 0;
+      this.coyoteTimer = 0;
+      this.jumpCount++;
     }
   }
 }
