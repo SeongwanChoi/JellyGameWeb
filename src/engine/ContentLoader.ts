@@ -1,8 +1,20 @@
 import { parseJgm, type Geometry } from './JgmLoader.ts';
 
+const JGP1_MAGIC = 0x3150474a;
+
+export function normalizeContentKey(relPath: string): string {
+  return relPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/#/g, '__hash__');
+}
+
 export function contentUrl(relPath: string): string {
-  const clean = relPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/#/g, '__hash__');
+  const clean = normalizeContentKey(relPath);
   return '/content/' + clean.split('/').map(encodeURIComponent).join('/');
+}
+
+export async function gunzipBuffer(buf: ArrayBuffer | Uint8Array): Promise<ArrayBuffer> {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  const stream = new Blob([bytes as unknown as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return await new Response(stream).arrayBuffer();
 }
 
 export class ContentLoader {
@@ -10,6 +22,41 @@ export class ContentLoader {
   private readonly binCache = new Map<string, Promise<ArrayBuffer>>();
   private readonly geomCache = new Map<string, Promise<Geometry>>();
   private readonly imageCache = new Map<string, Promise<HTMLImageElement>>();
+  private meshPackPromise: Promise<Map<string, Uint8Array> | null> | null = null;
+
+  private loadMeshPack(): Promise<Map<string, Uint8Array> | null> {
+    if (this.meshPackPromise) return this.meshPackPromise;
+    this.meshPackPromise = (async () => {
+      try {
+        const res = await fetch(contentUrl('meshes.jgmpak'));
+        if (!res.ok) return null;
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength < 8) return null;
+        const magic = new DataView(buf).getUint32(0, true);
+        if (magic !== JGP1_MAGIC) {
+          throw new Error(`Invalid meshes.jgmpak header: 0x${magic.toString(16)}`);
+        }
+        const raw = await gunzipBuffer(new Uint8Array(buf, 4));
+        const view = new DataView(raw);
+        const manifestLen = view.getUint32(0, true);
+        const dataStart = 4 + manifestLen;
+        const manifestJson = new TextDecoder().decode(new Uint8Array(raw, 4, manifestLen));
+        const manifest = JSON.parse(manifestJson) as Record<string, [number, number]>;
+        const map = new Map<string, Uint8Array>();
+        for (const [key, [offset, length]] of Object.entries(manifest)) {
+          map.set(key, new Uint8Array(raw, dataStart + offset, length));
+        }
+        return map;
+      } catch {
+        return null;
+      }
+    })();
+    return this.meshPackPromise;
+  }
+
+  releaseMeshPack(): void {
+    this.meshPackPromise = null;
+  }
 
   loadJson<T = unknown>(relPath: string): Promise<T> {
     const existing = this.jsonCache.get(relPath);
@@ -42,7 +89,15 @@ export class ContentLoader {
   loadGeometry(relPath: string): Promise<Geometry> {
     const existing = this.geomCache.get(relPath);
     if (existing) return existing;
-    const promise = this.loadBinary(relPath).then((buf) => parseJgm(buf, relPath));
+    const promise = (async () => {
+      const pack = await this.loadMeshPack();
+      const packed = pack?.get(normalizeContentKey(relPath));
+      if (packed) {
+        return parseJgm(packed, relPath);
+      }
+      const buf = await this.loadBinary(relPath);
+      return parseJgm(buf, relPath);
+    })();
     this.geomCache.set(relPath, promise);
     return promise;
   }

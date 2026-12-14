@@ -1,4 +1,4 @@
-import type { ContentLoader } from './ContentLoader.ts';
+import { gunzipBuffer, type ContentLoader } from './ContentLoader.ts';
 import { VERTEX_STRIDE_FLOATS, type Geometry } from './JgmLoader.ts';
 import {
   clamp,
@@ -306,6 +306,19 @@ function floatToHalf(val: number): number {
     return sign | 0x7c00 | (mant ? 1 : 0);
   }
   return sign | (exp << 10) | (mant >>> 13);
+}
+
+function halfToFloat(h: number): number {
+  const s = (h & 0x8000) >>> 15;
+  const e = (h & 0x7c00) >>> 10;
+  const f = h & 0x03ff;
+  if (e === 0) {
+    return (s ? -1 : 1) * Math.pow(2, -14) * (f / 1024);
+  }
+  if (e === 31) {
+    return f ? NaN : (s ? -1 : 1) * Infinity;
+  }
+  return (s ? -1 : 1) * Math.pow(2, e - 15) * (1 + f / 1024);
 }
 
 function wrapMode(gl: WebGL2RenderingContext, name: string): number {
@@ -1053,10 +1066,21 @@ export class WebGLRenderer {
   private async loadSky(content: ContentLoader, env: NonNullable<VisualSettingsJson['sky']>): Promise<void> {
     const gl = this.gl;
     const size = env.size;
-    const buf = await content.loadBinary(env.file);
-    const f32 = new Float32Array(buf);
+    let buf = await content.loadBinary(env.file);
+    if (buf.byteLength >= 4 && new DataView(buf).getUint32(0, true) === 0x315a474a) {
+      buf = await gunzipBuffer(new Uint8Array(buf, 4));
+    }
     const faceFloats = size * size * 4;
-    if (f32.length < faceFloats * 6) return;
+    const isHalf = env.file.toLowerCase().includes('rgba16f');
+    let f32: Float32Array | null = null;
+    let h16: Uint16Array | null = null;
+    if (isHalf) {
+      h16 = new Uint16Array(buf);
+      if (h16.length < faceFloats * 6) return;
+    } else {
+      f32 = new Float32Array(buf);
+      if (f32.length < faceFloats * 6) return;
+    }
 
     const tex = gl.createTexture()!;
     gl.activeTexture(gl.TEXTURE6);
@@ -1065,18 +1089,40 @@ export class WebGLRenderer {
 
     for (let face = 0; face < 6; face++) {
       const offset = face * faceFloats;
-      if (this.hdrEnabled) {
-        const half = new Uint16Array(faceFloats);
-        for (let i = 0; i < faceFloats; i++) {
-          half[i] = floatToHalf(f32[offset + i]);
+      if (h16) {
+        if (this.hdrEnabled) {
+          gl.texImage2D(
+            gl.TEXTURE_CUBE_MAP_POSITIVE_X + face,
+            0,
+            gl.RGBA16F,
+            size,
+            size,
+            0,
+            gl.RGBA,
+            gl.HALF_FLOAT,
+            h16.subarray(offset, offset + faceFloats)
+          );
+        } else {
+          const u8 = new Uint8Array(faceFloats);
+          for (let i = 0; i < faceFloats; i++) {
+            u8[i] = clamp(Math.round(halfToFloat(h16[offset + i]) * 255), 0, 255);
+          }
+          gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, u8);
         }
-        gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RGBA16F, size, size, 0, gl.RGBA, gl.HALF_FLOAT, half);
-      } else {
-        const u8 = new Uint8Array(faceFloats);
-        for (let i = 0; i < faceFloats; i++) {
-          u8[i] = clamp(Math.round(f32[offset + i] * 255), 0, 255);
+      } else if (f32) {
+        if (this.hdrEnabled) {
+          const half = new Uint16Array(faceFloats);
+          for (let i = 0; i < faceFloats; i++) {
+            half[i] = floatToHalf(f32[offset + i]);
+          }
+          gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RGBA16F, size, size, 0, gl.RGBA, gl.HALF_FLOAT, half);
+        } else {
+          const u8 = new Uint8Array(faceFloats);
+          for (let i = 0; i < faceFloats; i++) {
+            u8[i] = clamp(Math.round(f32[offset + i] * 255), 0, 255);
+          }
+          gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, u8);
         }
-        gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, u8);
       }
     }
 

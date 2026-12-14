@@ -225,6 +225,7 @@
 
     .stage-num.v4 { background: rgba(63, 185, 80, 0.18); color: #7ee787; border-color: rgba(63, 185, 80, 0.45); }
     .stage-num.v5 { background: rgba(210, 153, 34, 0.2); color: #f2cc60; border-color: rgba(210, 153, 34, 0.5); }
+    .stage-num.v6 { background: rgba(188, 140, 255, 0.2); color: #d2a8ff; border-color: rgba(188, 140, 255, 0.5); }
 
     .two-col {
       display: grid;
@@ -368,15 +369,16 @@
       <a href="./3차_수정_작업_보고.html">3차 수정 작업 보고</a>
       <a href="./4차_수정_작업_보고.html">4차 수정 작업 보고</a>
       <a href="./5차_수정_작업_보고.html">5차 수정 작업 보고</a>
+      <a href="./6차_수정_작업_보고.html">6차 수정 작업 보고</a>
     </nav>
     <header class="hero">
       <div>
-        <h1>통합 수정 작업 보고 — JellyGameWeb 수정 이력 (기준선 ~ 5차)</h1>
-        <p>최초 완성(Three.js + FBX, <code>9ab586b</code>)부터 1차~5차 수정까지 누적 이력, 전후 수치, 개별 차시 바로가기를 포함한 통합 보고서입니다.</p>
+        <h1>통합 수정 작업 보고 — JellyGameWeb 수정 이력 (기준선 ~ 6차)</h1>
+        <p>최초 완성(Three.js + FBX, <code>9ab586b</code>)부터 1차~6차 수정까지 누적 이력, 전후 수치, 개별 차시 바로가기를 포함한 통합 보고서입니다.</p>
         <div class="hero-meta">
-          <span class="pill">최종 갱신일: 2026-12-08</span>
-          <span class="pill ok">최신 빌드: tsc &amp; vite build 통과 (840ms · JS 164.26 kB · 22모듈)</span>
-          <span class="pill ok">검증 3종(버그·GPU캐시·프로파일러): 모두 PASS</span>
+          <span class="pill">최종 갱신일: 2026-12-13</span>
+          <span class="pill ok">최신 빌드: tsc &amp; vite build 통과 (1.88s · JS 167.50 kB · 22모듈)</span>
+          <span class="pill ok">검증 6종(4·5차 + 조작감 8/8 · 재시작/구름/로딩 4/4 · 우유 6/6): 모두 PASS</span>
         </div>
       </div>
       <div class="actions">
@@ -393,7 +395,8 @@
       <button class="tab-btn" data-filter="v2">2차 수정</button>
       <button class="tab-btn" data-filter="v3">3차 수정</button>
       <button class="tab-btn" data-filter="v4">4차 수정</button>
-      <button class="tab-btn" data-filter="v5">5차 수정 (최신)</button>
+      <button class="tab-btn" data-filter="v5">5차 수정</button>
+      <button class="tab-btn" data-filter="v6">6차 수정 (최신)</button>
     </div>
     
     <div class="kpi-grid">
@@ -413,24 +416,24 @@
         <div class="kpi-sub">In-flight 캐싱 + 청크 분산 · VBO 218개</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">최신 JS 번들 (프로파일러 포함)</div>
-        <div class="kpi-value"><span class="after">164.26 kB</span></div>
-        <div class="kpi-sub">gzip 54.71 kB · 22모듈 (외부 3D 엔진 0)</div>
+        <div class="kpi-label">조작 감속 · 우유 2D Hull (6차)</div>
+        <div class="kpi-value"><span class="before">0.32s</span><span class="after">0.050s (-84.4%)</span></div>
+        <div class="kpi-sub">우유 6종 2D Hull(오판 0) · 번들 167.50 kB (gzip 55.74 kB)</div>
       </div>
     </div>
     
     <section class="card" data-stage="all">
       <div class="stage-head">
-        <h2 class="stage-title"><span class="stage-num">OVERVIEW</span> 프로젝트 수정 차수별 진화 타임라인 (기준선 → 5차)</h2>
+        <h2 class="stage-title"><span class="stage-num">OVERVIEW</span> 프로젝트 수정 차수별 진화 타임라인 (기준선 → 6차)</h2>
       </div>
       <div class="chart-box">
-        <svg viewBox="0 0 1160 190" width="100%" height="190" role="img" aria-label="프로젝트 수정 차수별 진화 타임라인">
+        <svg viewBox="0 0 1356 190" width="100%" height="190" role="img" aria-label="프로젝트 수정 차수별 진화 타임라인">
           <defs>
             <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff" />
             </marker>
           </defs>
-          <line x1="70" y1="74" x2="1080" y2="74" stroke="#2a3957" stroke-width="3" />
+          <line x1="70" y1="74" x2="1280" y2="74" stroke="#2a3957" stroke-width="3" />
           <g transform="translate(10, 22)">
             <rect width="166" height="108" rx="10" fill="#1a2438" stroke="#f85149" stroke-width="1.5" />
             <text x="11" y="24" fill="#ffa198" font-size="12" font-weight="700">최초 완성 (9ab586b)</text>
@@ -477,12 +480,21 @@
           </g>
           <line x1="956" y1="74" x2="976" y2="74" stroke="#d29922" stroke-width="2" marker-end="url(#arrow)" />
           <g transform="translate(980, 22)">
-            <rect width="170" height="108" rx="10" fill="#2a2112" stroke="#d29922" stroke-width="2" />
-            <text x="11" y="24" fill="#f2cc60" font-size="12" font-weight="700">5차 수정 (최신)</text>
+            <rect width="170" height="108" rx="10" fill="#2a2112" stroke="#d29922" stroke-width="1.5" />
+            <text x="11" y="24" fill="#f2cc60" font-size="12" font-weight="700">5차 수정</text>
             <text x="11" y="45" fill="#e6edf7" font-size="11.5">GPU 중복·유실 해결</text>
             <text x="11" y="65" fill="#98a8c3" font-size="11">• 재질 488→26 / 텍스처 29</text>
             <text x="11" y="82" fill="#98a8c3" font-size="11">• VBO 218 + 청크 분산</text>
             <text x="11" y="98" fill="#98a8c3" font-size="11">• contextlost 복구 UI</text>
+          </g>
+          <line x1="1152" y1="74" x2="1172" y2="74" stroke="#bc8cff" stroke-width="2" marker-end="url(#arrow)" />
+          <g transform="translate(1176, 22)">
+            <rect width="170" height="108" rx="10" fill="#221933" stroke="#bc8cff" stroke-width="2" />
+            <text x="11" y="24" fill="#d2a8ff" font-size="12" font-weight="700">6차 수정 (최신)</text>
+            <text x="11" y="45" fill="#e6edf7" font-size="11.5">REA 조작·물리·우유</text>
+            <text x="11" y="65" fill="#98a8c3" font-size="11">• 감속 0.32→0.050s·버퍼</text>
+            <text x="11" y="82" fill="#98a8c3" font-size="11">• 재시작·사탕 구름·로딩중</text>
+            <text x="11" y="98" fill="#98a8c3" font-size="11">• 우유 2D Convex Hull</text>
           </g>
           <text x="10" y="164" fill="#98a8c3" font-size="12">※ 각 수정 차수는 직전 테스트에서 확인된 병목과 결함을 근거로 이어졌으며, 각 차수의 상세 문서는 상단 바로가기에서 개별 확인할 수 있습니다.</text>
         </svg>
@@ -796,9 +808,68 @@
       </table>
     </section>
     
+    <section class="card" data-stage="v6">
+      <div class="stage-head">
+        <h2 class="stage-title"><span class="stage-num v6">6차 수정</span> REA 기반 조작감 · 재시작 · 구름 회전 · 로딩창 · 우유 2D Convex Hull 고도화</h2>
+        <a class="stage-link" href="./6차_수정_작업_보고.html">6차 단독 보고서 열기 →</a>
+      </div>
+      <div class="box" style="margin-bottom: 14px;">
+        <h4>REA 정적 분석 근거 및 범위 (원본 <code>Assembly-CSharp.dll</code> vs 웹 <code>dist</code>)</h4>
+        <ul class="clean">
+          <li><strong>원본 Unity 어셈블리</strong> (<code>MVID: c27b7a60-2421-4c06-85f3-7f162850300e</code>): <code>inspect_managed_members</code> / <code>inspect_analysis_view</code>로 Player FSM 4타입(18호출 엣지, <code>ev_21ddb0ce...</code>) 및 <code>Milk</code>·<code>PlayerScaleController</code>·<code>PlaySFXAudio</code> 3타입(116호출 엣지, <code>ev_9104b5bf...</code> / <code>ev_64a7054c...</code>) 추적.</li>
+          <li><strong>웹 배포 번들</strong> (<code>d:\Git\JellyGameWeb\dist</code>): <code>analyze_javascript_application</code>(AST 54,100노드, <code>partial</code> 커버리지, <code>ev_4a99a87b...</code> / <code>ev_aa90bb7f...</code>) 및 <code>trace_application_feature</code>(<code>Jump</code>: <code>ev_e2f0b920...</code>, <code>Milk</code>: <code>ev_667098b9...</code>) · <code>trace_javascript_semantics</code>(<code>isSteppingMilk</code>: <code>ev_13358ad9...</code>) 분석.</li>
+          <li><strong>분석 한계 및 교차 검증</strong>: REA는 바이트코드/번들을 실행하지 않고 정적으로만 추적하므로, 원본 C# 소스·씬(<code>Game.unity</code>, <code>play.json</code>) 교차 검증 및 <code>tsc &amp;&amp; vite build</code> + Node 시뮬레이션 3종(<code>verify_controls.mjs</code>, <code>verify_fixes.mjs</code>, <code>verify_milk_hull.mjs</code>)으로 실제 동작을 검증했습니다. (상세 Markdown: <a class="stage-link" href="./6차_개선작업_보고.md">6차_개선작업_보고.md</a>)</li>
+        </ul>
+      </div>
+
+      <div class="bug-grid">
+        <div class="bug-card" style="border-left-color: var(--purple);">
+          <h4>① REA 기반 이동·점프 조작감 개선 (P0 · P1 · P2)</h4>
+          <p class="bug-meta"><strong>원인</strong>: <code>stepAxis(±3/s)</code>가 0.333초 동안 감속할 때 <code>vec3Normalize()</code>가 전속력 100%를 곱해 <strong>0.32s 전속력 오버슈트</strong> 발생, 상태 전이 <code>return;</code> 및 착지 <code>Idle</code> 경유로 1프레임 지연, Jump Buffer·Coyote 부재, <code>result.ceiling</code> 미사용, A+D 상쇄, 스텝업/내리막 접지 깜빡임.</p>
+          <p class="bug-meta"><strong>수정 (<code>Rules.ts</code>, <code>Game.ts</code>, <code>PhysicsWorld.ts</code>, <code>PlayerVisual.ts</code>, <code>main.ts</code>)</strong>: <code>stepAxis</code> 가속 14/s·감속 20/s + <code>inputMag</code> 비례 속도, 0프레임 상태 전이 및 <code>Jump → Move</code> 직결, <code>Jump Buffer(0.12s)</code> · <code>Coyote Time(0.10s)</code> · <code>jumpCount</code> 사운드/애니메이션 연동, 천장 <code>verticalSpeed = 0</code>, <code>Last-Key-Wins</code> SOCD, 회전 18 / 카메라 0.16s, 스텝업 0.85 + 내리막 접지 스냅(<code>0.22 * playerScale</code>).</p>
+          <p class="bug-meta"><strong>결과</strong>: 정지 감속 <strong><code>0.32s → 0.050s (-84.4%)</code></strong>, <code>verify_controls.mjs</code> 8/8 항목 PASS.</p>
+        </div>
+        <div class="bug-card" style="border-left-color: var(--purple);">
+          <h4>② 목표 실패 후 "다시하기" 즉시 실패 재발생 수정</h4>
+          <p class="bug-meta"><strong>원인</strong>: <code>Game.restart()</code>가 <code>await PhysicsWorld.create(...)</code> 이후에 <code>session.restart(seed)</code>를 호출해, 로딩 완료 전 프레임의 <code>main.ts</code>가 이전 <code>Outcome.Failure</code>를 읽고 <code>ui.showResult()</code>를 즉시 1회 다시 호출하는 레이스 컨디션 발생.</p>
+          <p class="bug-meta"><strong>수정 (<code>Game.ts</code>, <code>main.ts</code>)</strong>: <code>restart()</code> 진입 즉시 <code>await</code> 이전에 <code>session.restart(seed)</code>·<code>clock.reset()</code> 동기 선초기화 + <code>ui.showResult()</code>에 <code>!restarting &amp;&amp; command !== Command.Restart</code> 가드 추가.</p>
+          <p class="bug-meta"><strong>결과</strong>: 실패/성공 후 다시하기 시 결과창 즉시 재호출 현상 100% 해소 (<code>verify_fixes.mjs</code> PASS).</p>
+        </div>
+        <div class="bug-card" style="border-left-color: var(--purple);">
+          <h4>③ 둥근 사탕(<code>sphere candy rolling animation</code>) 물리 구름 회전 &amp; ④ 로딩창 단순화</h4>
+          <p class="bug-meta"><strong>사탕 구름 회전 (<code>PhysicsWorld.ts</code>, <code>main.ts</code>)</strong>: 원본은 PhysX <code>Rigidbody</code> 토크 회전이었으나 웹에서는 위치 평행이동만 수행(및 <code>initial: origin</code> 피벗 오차 존재). <code>initial: { ...pos }</code> 정합 후 매 스텝 <code>(dx, dz)</code> 기반 <code>quatFromAxisAngle({ x: dz, y: 0, z: -dx }, dist / radius)</code> 누적 및 <code>bodyTransform(id)</code> 적용.</p>
+          <p class="bug-meta"><strong>로딩창 단순화 (<code>index.html</code>, <code>style.css</code>, <code>main.ts</code>)</strong>: <code>Jelly Game WebGL2</code> 제목과 6단계 세부 진행 문구를 제거해 정상 부팅 중 프로그레스 바와 <strong><code>'로딩중'</code></strong> 단독 표시(오류·컨텍스트 손실 메시지는 유지).</p>
+        </div>
+        <div class="bug-card" style="border-left-color: var(--purple);">
+          <h4>⑤ REA 기반 우유바닥 2D Convex Hull(방안 B) 정밀 판정</h4>
+          <p class="bug-meta"><strong>원인</strong>: 원본은 Convex <code>MeshCollider</code>(총 772삼각형/76.5KB)이나 웹은 <code>MeshCollider</code>를 축 정렬 <strong>AABB</strong>로 근사해 실제 우유 면적(AABB 대비 65.4~74.1%) 밖 <strong>약 26~35% 빈 모서리</strong>에서도 우유가 발동됨.</p>
+          <p class="bug-meta"><strong>수정 (<code>main.ts</code>, <code>PhysicsWorld.ts</code>)</strong>: 우유 6종 <code>.jgm</code> 프리로드 후 <code>buildConvexHull2D()</code>로 13~22꼭짓점 <code>hull2d</code> 생성. 1단계 AABB + 높이 슬랩(<code>minY..maxY</code>) 통과 시에만 2단계 <code>circleOverlapsConvexHull2D()</code> 실행.</p>
+          <p class="bug-meta"><strong>결과</strong>: 우유 6종 빈 모서리 오판 0건, 3m 점프 회피, 평상시 추가 CPU 비용 0 (<code>verify_milk_hull.mjs</code> 6/6 PASS).</p>
+        </div>
+      </div>
+
+      <table style="margin-top: 14px;">
+        <thead>
+          <tr><th>6차 검증 항목</th><th>개선 전 (문제)</th><th>개선 후 (적용 · 실측)</th><th>검증 결과</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>이동 감속 &amp; 점프 입력</td><td>키 뗌 후 0.32s 100% 미끄러짐 · 전이 1프레임 유실</td><td><strong>비례 정지 0.050s (-84.4%)</strong> · Buffer 0.12s · Coyote 0.10s · 천장 클램프</td><td><code>verify_controls.mjs</code> <strong>8 / 8 PASS</strong></td></tr>
+          <tr><td>실패 후 다시하기 / 사탕 구름</td><td>재시작 직후 결과창 1회 재노출 · 사탕 무회전 슬라이딩</td><td><strong>동기 선초기화 + 가드</strong> · 사탕 변위 기반 쿼터니언 구름 회전</td><td><code>verify_fixes.mjs</code> <strong>4 / 4 PASS</strong></td></tr>
+          <tr><td>로딩창 UI 표기</td><td><code>Jelly Game WebGL2</code> + 6단계 상세 문구 노출</td><td>프로그레스 바 + <strong><code>'로딩중'</code> 단독 표기</strong></td><td>DOM/스크립트 검증 <strong>PASS</strong></td></tr>
+          <tr><td>우유바닥 6종 판정 (방안 B)</td><td>AABB 근사 (약 30% 빈 모서리 오판)</td><td><strong>2D Convex Hull (14·15·21·13·22·13v)</strong> + 높이 슬랩</td><td><code>verify_milk_hull.mjs</code> <strong>6 / 6 PASS</strong></td></tr>
+          <tr><td>프로덕션 빌드</td><td>-</td><td><strong><code>npm run build</code> (1.88s · 167.50 kB / gzip 55.74 kB)</strong></td><td><code>tsc &amp;&amp; vite build</code> <strong>0에러 PASS</strong></td></tr>
+        </tbody>
+      </table>
+
+      <div class="box" style="margin-top: 14px;">
+        <h4>6차 개선작업 전/후 비교 시각자료</h4>
+        <img src="./images/webgl2_6th_improvement_compare.png" alt="6차 개선작업 전/후 비교 다이어그램" style="width: 100%; border-radius: 10px; border: 1px solid var(--border); display: block;" />
+      </div>
+    </section>
+    
     <section class="card" data-stage="all">
       <div class="stage-head">
-        <h2 class="stage-title"><span class="stage-num">SUMMARY</span> 최초 완성 ~ 5차 수정 전체 요약표</h2>
+        <h2 class="stage-title"><span class="stage-num">SUMMARY</span> 최초 완성 ~ 6차 수정 전체 요약표</h2>
       </div>
       <table>
         <thead>
@@ -852,6 +923,13 @@
             <td>In-flight Promise 캐싱, CPU 117프레임 VBO 제외, 청크 분산/양보, <code>webglcontextlost</code> 복구 UI</td>
             <td>재질 <strong><code>488→26 (-94.7%)</code></strong>, 텍스처 호출 <code>1,272→29</code>, VBO <code>218</code>, 빌드/검증 모두 PASS</td>
             <td><a class="stage-link" href="./5차_수정_작업_보고.html">5차 보고서</a></td>
+          </tr>
+          <tr>
+            <td><strong>6차 수정</strong></td>
+            <td>0.32s 미끄러짐·1프레임 지연·실패 재시작 즉시 실패·사탕 무회전·로딩 문구·우유 AABB 오판</td>
+            <td>REA 조작감 P0~P2(비례 감속·버퍼·코요테·SOCD·스냅), 동기 재시작, 사탕 구름 회전, <code>로딩중</code>, 우유 2D Convex Hull</td>
+            <td>정지 <strong><code>0.32→0.050s (-84.4%)</code></strong>, 조작 8/8 · 재시작/구름 4/4 · 우유 6/6 <strong>PASS</strong> (<code>167.50 kB</code>)</td>
+            <td><a class="stage-link" href="./6차_수정_작업_보고.html">6차 보고서</a></td>
           </tr>
         </tbody>
       </table>

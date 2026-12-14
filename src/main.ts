@@ -279,6 +279,7 @@ async function bootstrap(): Promise<void> {
   const game = await Game.create(content, scene, seed, (event) => {
     ui?.handleEvent(event);
   });
+  content.releaseMeshPack();
   gameRef = game;
   ui = new UiFlow(presentation, audio);
   void audio.preloadAll();
