@@ -16,6 +16,7 @@ import {
   type Vec3,
 } from './engine/Math3D.ts';
 import { PlayerVisual, type MotionClipJson, type VisualMotionConfig } from './engine/PlayerVisual.ts';
+import { MobileControls } from './engine/MobileControls.ts';
 import { ProfilerOverlay } from './engine/ProfilerOverlay.ts';
 import { MoveMode, Outcome } from './engine/Rules.ts';
 import { Command, Screen, UiFlow, type PresentationJson, type ScreenInput } from './engine/UiFlow.ts';
@@ -92,6 +93,7 @@ async function bootstrap(): Promise<void> {
   let contextLost = false;
   let gameRef: Game | null = null;
   let audioRef: AudioEngine | null = null;
+  const mobileControls = new MobileControls(() => audioRef?.unlock());
 
   bootRetry?.addEventListener('click', () => {
     window.location.reload();
@@ -177,9 +179,12 @@ async function bootstrap(): Promise<void> {
   await yieldToBrowser();
 
   const resizeCanvas = () => {
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.max(1, rect.width || window.visualViewport?.width || window.innerWidth);
+    const cssH = Math.max(1, rect.height || window.visualViewport?.height || window.innerHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const w = Math.max(1, Math.floor(window.innerWidth * dpr));
-    const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+    const w = Math.max(1, Math.floor(cssW * dpr));
+    const h = Math.max(1, Math.floor(cssH * dpr));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -302,7 +307,7 @@ async function bootstrap(): Promise<void> {
     return;
   }
   const profiler = new ProfilerOverlay(perfHud, renderer);
-  let showPerfHud = true;
+  let showPerfHud = !mobileControls.isMobileMode();
   bootBar.style.width = '100%';
   bootOverlay.classList.add('hidden');
   perfHud.classList.toggle('hidden', !showPerfHud);
@@ -316,7 +321,21 @@ async function bootstrap(): Promise<void> {
   let pointerJustPressed = false;
   let pointerPosSurface: Vec2 = { x: 0, y: 0 };
 
+  let orientationResizeTimer: number | null = null;
+  const scheduleCanvasResize = () => {
+    resizeCanvas();
+    if (orientationResizeTimer !== null) {
+      window.clearTimeout(orientationResizeTimer);
+    }
+    orientationResizeTimer = window.setTimeout(() => {
+      orientationResizeTimer = null;
+      resizeCanvas();
+    }, 150);
+  };
   window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('orientationchange', scheduleCanvasResize);
+  screen.orientation?.addEventListener('change', scheduleCanvasResize);
+  window.visualViewport?.addEventListener('resize', resizeCanvas);
 
   const updatePointerSurface = (e: MouseEvent | PointerEvent) => {
     const rect = canvas.getBoundingClientRect();
@@ -346,10 +365,19 @@ async function bootstrap(): Promise<void> {
     heldKeys.delete(e.code);
   });
 
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
   canvas.addEventListener('pointerdown', (e) => {
     audio.unlock();
+    if (e.pointerType === 'touch') {
+      if (!mobileControls.isMobileMode()) {
+        showPerfHud = false;
+        perfHud.classList.add('hidden');
+      }
+      mobileControls.enableTouchMode();
+    }
     updatePointerSurface(e);
-    if (e.button === 0) {
+    if (e.button === 0 || e.pointerType === 'touch') {
       pointerDown = true;
       pointerJustPressed = true;
     } else {
@@ -363,7 +391,11 @@ async function bootstrap(): Promise<void> {
 
   window.addEventListener('pointerup', (e) => {
     updatePointerSurface(e);
-    if (e.button === 0) pointerDown = false;
+    if (e.button === 0 || e.pointerType === 'touch') pointerDown = false;
+  });
+
+  window.addEventListener('pointercancel', () => {
+    pointerDown = false;
   });
 
   const handleSuspend = () => {
@@ -374,6 +406,7 @@ async function bootstrap(): Promise<void> {
       lastHorizDir = 0;
       lastVertDir = 0;
       pointerDown = false;
+      mobileControls.reset();
       ui.resetInput();
     }
     audio.setSuspended(hidden);
@@ -385,6 +418,7 @@ async function bootstrap(): Promise<void> {
     lastHorizDir = 0;
     lastVertDir = 0;
     pointerDown = false;
+    mobileControls.reset();
     ui.resetInput();
   });
 
@@ -451,15 +485,21 @@ async function bootstrap(): Promise<void> {
 
     const input = createEmptyInput();
     const helpOpen = ui.getScreen() === Screen.Help;
-    if (ui.acceptsGameInput()) {
+    const canControl = ui.acceptsGameInput() && !restarting;
+    mobileControls.setGameplayActive(canControl);
+    if (canControl) {
       const rightHeld = heldKeys.has('KeyD') || heldKeys.has('ArrowRight');
       const leftHeld = heldKeys.has('KeyA') || heldKeys.has('ArrowLeft');
       const upHeld = heldKeys.has('KeyW') || heldKeys.has('ArrowUp');
       const downHeld = heldKeys.has('KeyS') || heldKeys.has('ArrowDown');
-      const axisX = rightHeld && leftHeld ? lastHorizDir : rightHeld ? 1 : leftHeld ? -1 : 0;
-      const axisY = upHeld && downHeld ? lastVertDir : upHeld ? 1 : downHeld ? -1 : 0;
-      input.axes = { x: axisX, y: axisY };
-      input.jump = pressedKeys.has('Space');
+      const kbAxisX = rightHeld && leftHeld ? lastHorizDir : rightHeld ? 1 : leftHeld ? -1 : 0;
+      const kbAxisY = upHeld && downHeld ? lastVertDir : upHeld ? 1 : downHeld ? -1 : 0;
+      const touchInput = mobileControls.consumeInput();
+      input.axes = {
+        x: kbAxisX !== 0 ? kbAxisX : touchInput.axisX,
+        y: kbAxisY !== 0 ? kbAxisY : touchInput.axisY,
+      };
+      input.jump = pressedKeys.has('Space') || touchInput.jumpPressed;
       input.commands.setTarget = pressedKeys.has('KeyO');
       input.commands.reset = pressedKeys.has('KeyR');
       for (let lv = 1; lv <= 5; lv++) {
@@ -467,6 +507,8 @@ async function bootstrap(): Promise<void> {
           input.commands.directLevel = lv;
         }
       }
+    } else {
+      mobileControls.consumeInput();
     }
 
     pressedKeys.clear();
