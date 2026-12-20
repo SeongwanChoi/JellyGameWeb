@@ -18,6 +18,12 @@ import {
 import { PlayerVisual, type MotionClipJson, type VisualMotionConfig } from './engine/PlayerVisual.ts';
 import { MobileControls } from './engine/MobileControls.ts';
 import { ProfilerOverlay } from './engine/ProfilerOverlay.ts';
+import {
+  computeRenderDimensions,
+  loadSavedResolutionPreset,
+  saveResolutionPreset,
+  type ResolutionPreset,
+} from './engine/ResolutionSettings.ts';
 import { MoveMode, Outcome } from './engine/Rules.ts';
 import { Command, Screen, UiFlow, type PresentationJson, type ScreenInput } from './engine/UiFlow.ts';
 import { convertMatrix, convertRotation, makeTransform, readRotation, worldVector } from './engine/UnitySpace.ts';
@@ -89,10 +95,22 @@ async function bootstrap(): Promise<void> {
   const bootBar = document.getElementById('boot-bar') as HTMLDivElement;
   const bootRetry = document.getElementById('boot-retry') as HTMLButtonElement | null;
   const perfHud = document.getElementById('perf-hud') as HTMLDivElement;
+  const resPanel = document.getElementById('settings-resolution-panel') as HTMLDivElement | null;
+  const resInfo = document.getElementById('settings-res-info') as HTMLDivElement | null;
+  const resButtons = resPanel
+    ? Array.from(resPanel.querySelectorAll<HTMLButtonElement>('[data-res-preset]'))
+    : [];
 
   let contextLost = false;
   let gameRef: Game | null = null;
   let audioRef: AudioEngine | null = null;
+  let rendererRef: WebGLRenderer | null = null;
+  let resolutionPreset: ResolutionPreset = loadSavedResolutionPreset();
+  let currentRenderWidth = 1280;
+  let currentRenderHeight = 720;
+  let currentEffectiveDpr = 1;
+  let currentResolvedAutoLabel = '자동';
+  let lastResInfoText = '';
   const mobileControls = new MobileControls(() => audioRef?.unlock());
 
   bootRetry?.addEventListener('click', () => {
@@ -178,21 +196,88 @@ async function bootstrap(): Promise<void> {
   bootBar.style.width = '86%';
   await yieldToBrowser();
 
+  const positionResolutionPanel = (cssW: number, cssH: number) => {
+    if (!resPanel) return;
+    const fitCss = canvasViewportFit(cssW, cssH);
+    const panelW = Math.round(Math.min(238, Math.max(176, fitCss.size.x * 0.235)));
+    const preferredLeft = Math.round(fitCss.origin.x + fitCss.size.x * 0.705);
+    const left = Math.min(Math.max(12, cssW - panelW - 12), Math.max(12, preferredLeft));
+    const top = Math.round(fitCss.origin.y + fitCss.size.y * 0.50);
+    resPanel.style.width = `${panelW}px`;
+    resPanel.style.left = `${left}px`;
+    resPanel.style.top = `${top}px`;
+    resPanel.style.transform = 'translateY(-50%)';
+  };
+
+  const syncResolutionUi = () => {
+    for (const btn of resButtons) {
+      const active = btn.dataset.resPreset === resolutionPreset;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    if (resInfo) {
+      const tag =
+        resolutionPreset === 'auto'
+          ? currentResolvedAutoLabel
+          : resolutionPreset === 'native'
+            ? '원본'
+            : resolutionPreset;
+      const nextText = `3D 출력: ${currentRenderWidth}×${currentRenderHeight} (${tag})`;
+      if (nextText !== lastResInfoText) {
+        resInfo.textContent = nextText;
+        lastResInfoText = nextText;
+      }
+    }
+  };
+
   const resizeCanvas = () => {
     const rect = canvas.getBoundingClientRect();
     const cssW = Math.max(1, rect.width || window.visualViewport?.width || window.innerWidth);
     const cssH = Math.max(1, rect.height || window.visualViewport?.height || window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const w = Math.max(1, Math.floor(cssW * dpr));
-    const h = Math.max(1, Math.floor(cssH * dpr));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
+    const rawDpr = window.devicePixelRatio || 1;
+    const dims = computeRenderDimensions(
+      cssW,
+      cssH,
+      rawDpr,
+      resolutionPreset,
+      rendererRef?.getRendererName() ?? ''
+    );
+    currentRenderWidth = dims.renderWidth;
+    currentRenderHeight = dims.renderHeight;
+    currentEffectiveDpr = dims.effectiveDpr;
+    currentResolvedAutoLabel = dims.resolvedAutoLabel;
+    if (canvas.width !== dims.canvasWidth || canvas.height !== dims.canvasHeight) {
+      canvas.width = dims.canvasWidth;
+      canvas.height = dims.canvasHeight;
     }
+    positionResolutionPanel(cssW, cssH);
+    syncResolutionUi();
   };
+
+  const applyResolutionPreset = (next: ResolutionPreset) => {
+    resolutionPreset = next;
+    saveResolutionPreset(next);
+    resizeCanvas();
+    syncResolutionUi();
+  };
+
+  resPanel?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  resPanel?.addEventListener('click', (e) => e.stopPropagation());
+  for (const btn of resButtons) {
+    btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const preset = btn.dataset.resPreset as ResolutionPreset | undefined;
+      if (preset) applyResolutionPreset(preset);
+      btn.blur();
+    });
+  }
+
   resizeCanvas();
 
   const renderer = await WebGLRenderer.create(canvas, content, scene.visual);
+  rendererRef = renderer;
+  resizeCanvas();
 
   await runInBatches(
     uiFiles,
@@ -454,6 +539,11 @@ async function bootstrap(): Promise<void> {
 
     const gState = game.getSession().getState();
     const command = ui.update(screenInput, rawSeconds, gState.outcome === Outcome.Failing);
+    if (resPanel) {
+      const showRes = ui.getScreen() === Screen.Settings;
+      resPanel.classList.toggle('hidden', !showRes);
+      if (showRes) syncResolutionUi();
+    }
 
     if (command === Command.Restart && !restarting) {
       restarting = true;
@@ -660,7 +750,9 @@ async function bootstrap(): Promise<void> {
           hideMinimap: !ui.showsMinimap(),
         },
         width,
-        height
+        height,
+        currentRenderWidth,
+        currentRenderHeight
       );
 
       const goalReached =
@@ -677,7 +769,7 @@ async function bootstrap(): Promise<void> {
       cpuGameMs,
       cpuClothMs,
       cpuSubmitMs,
-      dpr: Math.min(window.devicePixelRatio || 1, 1.5),
+      dpr: currentEffectiveDpr,
       nowMs: now,
     });
 
@@ -694,6 +786,8 @@ async function bootstrap(): Promise<void> {
     getStats: () => renderer.getStats(),
     getUploadStats: () => renderer.getUploadStats(),
     getProfilerSnapshot: () => profiler.getSnapshot(),
+    getResolutionPreset: () => resolutionPreset,
+    setResolutionPreset: (preset: ResolutionPreset) => applyResolutionPreset(preset),
     setRenderFlags: (flags: Parameters<typeof renderer.setDebugFlags>[0]) => renderer.setDebugFlags(flags),
   };
 

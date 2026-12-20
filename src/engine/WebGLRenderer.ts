@@ -2033,10 +2033,14 @@ export class WebGLRenderer {
     surfaceLookup: Map<DrawSourceJson, Surface[]>,
     frame: RenderFrame,
     width: number,
-    height: number
+    height: number,
+    renderWidth = width,
+    renderHeight = height
   ): void {
     if (this.gl.isContextLost()) return;
-    this.mainTarget.resize(width, height, true);
+    const targetW = Math.max(1, Math.min(width, Math.floor(renderWidth)));
+    const targetH = Math.max(1, Math.min(height, Math.floor(renderHeight)));
+    this.mainTarget.resize(targetW, targetH, true);
     this.advanceMinimap(frame.player, frame.delta);
 
     const mapPos = this.mapPosition!;
@@ -2114,8 +2118,8 @@ export class WebGLRenderer {
       totalCalls: rMain.eligible,
       triangles: rMain.tris + rMini.tris,
       hdrEnabled: this.hdrEnabled,
-      renderWidth: width,
-      renderHeight: height,
+      renderWidth: targetW,
+      renderHeight: targetH,
       vramTexMB: this.vramTexBytes / mb,
       vramRtMB: this.estimateRtBytes() / mb,
       vramGeoMB: this.vramGeoBytes / mb,
@@ -2198,6 +2202,10 @@ export class WebGLRenderer {
 
   getStats(): RendererStats {
     return this.lastStats;
+  }
+
+  getRendererName(): string {
+    return this.rendererName;
   }
 
   registerExtraGeoBytes(bytes: number): void {
