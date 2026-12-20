@@ -2,7 +2,7 @@ import { gunzipBuffer, type ContentLoader } from './ContentLoader.ts';
 import { VERTEX_STRIDE_FLOATS, type Geometry } from './JgmLoader.ts';
 import {
   clamp,
-  mat3InverseTranspose,
+  mat3InverseTransposeInto,
   mat4FromQuat,
   mat4Identity,
   mat4Invert,
@@ -30,7 +30,7 @@ import {
   type Vec3,
   type Vec4,
 } from './Math3D.ts';
-import { BLOOM_FRAG, COMPOSE_FRAG, SCREEN_VERT, SKY_FRAG, SPRITE_FRAG, SPRITE_VERT, WORLD_FRAG, WORLD_VERT } from './Shaders.ts';
+import { BLOOM_FRAG, COMPOSE_FRAG, SCREEN_VERT, SHADOW_FRAG, SHADOW_VERT, SKY_FRAG, SPRITE_FRAG, SPRITE_VERT, WORLD_FRAG, WORLD_VERT } from './Shaders.ts';
 import {
   convertMatrix,
   convertRotation,
@@ -216,6 +216,7 @@ export interface VisualSettingsJson {
 }
 
 interface Surface {
+  id: number;
   kind: number;
   queue: number;
   cull: number;
@@ -270,11 +271,21 @@ interface RenderCall {
   surface: Surface;
   model: Mat4;
   center: Vec3;
+  radius: number;
   slot: number;
   layer: number;
   cast: boolean;
   receive: boolean;
   player: boolean;
+}
+
+interface PassDrawState {
+  lastSurface: Surface | null;
+  lastReceiveShadows: boolean | null;
+  lastFrontCw: boolean | null;
+  lastCull: number | null;
+  lastBlendKey: string | null;
+  lastDepthMask: boolean | null;
 }
 
 interface CameraDesc {
@@ -688,6 +699,7 @@ export class WebGLRenderer {
   private readonly map: VisualSettingsJson['minimap'];
   private readonly post: NonNullable<VisualSettingsJson['post']>;
   private readonly worldProg: GlProgram;
+  private readonly shadowProg: GlProgram;
   private readonly skyProg: GlProgram;
   private readonly bloomProg: GlProgram;
   private readonly composeProg: GlProgram;
@@ -747,6 +759,12 @@ export class WebGLRenderer {
 
   private maskTexture: WebGLTexture | null = null;
   private mapPosition: Vec3 | null = null;
+  private minimapFrameCounter = 0;
+  private minimapDirty = true;
+  private nextSurfaceId = 1;
+  private readonly scratchNormalMat3: Mat3 = new Float32Array(9);
+  private readonly boundTex2D: Array<WebGLTexture | null> = new Array(8).fill(null);
+  private activeTexUnit = -1;
   private readonly arrowIds = new Set<string>();
   private readonly icons: Array<{ source: VisualSettingsJson['minimap']['icons'][number]; model: Mat4; mesh: MeshBuffer; surface: Surface }> = [];
   private readonly playerLightness: number;
@@ -788,6 +806,7 @@ export class WebGLRenderer {
     for (const a of assets) this.assetsById.set(a.id, a);
 
     this.worldProg = new GlProgram(gl, WORLD_VERT, WORLD_FRAG, 'world');
+    this.shadowProg = new GlProgram(gl, SHADOW_VERT, SHADOW_FRAG, 'shadow');
     this.skyProg = new GlProgram(gl, SCREEN_VERT, SKY_FRAG, 'sky');
     this.bloomProg = new GlProgram(gl, SCREEN_VERT, BLOOM_FRAG, 'bloom');
     this.composeProg = new GlProgram(gl, SCREEN_VERT, COMPOSE_FRAG, 'compose');
@@ -1013,6 +1032,7 @@ export class WebGLRenderer {
   private defaultSurface(): Surface {
     const gl = this.gl;
     return {
+      id: this.nextSurfaceId++,
       kind: 0,
       queue: 2000,
       cull: 2,
@@ -1441,6 +1461,7 @@ export class WebGLRenderer {
 
   resetCamera(): void {
     this.mapPosition = null;
+    this.minimapDirty = true;
   }
 
   advanceMinimap(player: Vec3, seconds: number): void {
@@ -1498,6 +1519,14 @@ export class WebGLRenderer {
         z: (item.mesh.boundsMin.z + item.mesh.boundsMax.z) * 0.5,
       };
       const center = mat4TransformPoint(model, centerLocal);
+      const sx = Math.hypot(model[0], model[1], model[2]);
+      const sy = Math.hypot(model[4], model[5], model[6]);
+      const sz = Math.hypot(model[8], model[9], model[10]);
+      const maxScale = Math.max(sx, sy, sz);
+      const halfDx = (item.mesh.boundsMax.x - item.mesh.boundsMin.x) * 0.5;
+      const halfDy = (item.mesh.boundsMax.y - item.mesh.boundsMin.y) * 0.5;
+      const halfDz = (item.mesh.boundsMax.z - item.mesh.boundsMin.z) * 0.5;
+      const radius = Math.hypot(halfDx, halfDy, halfDz) * maxScale;
       const surfs = surfaceLookup.get(data) ?? [];
       const count = Math.min(item.mesh.submeshes.length, surfs.length);
       for (let slot = 0; slot < count; slot++) {
@@ -1506,6 +1535,7 @@ export class WebGLRenderer {
           surface: surfs[slot],
           model,
           center,
+          radius,
           slot,
           layer: data.layer,
           cast: data.castShadows,
@@ -1524,6 +1554,7 @@ export class WebGLRenderer {
         surface: icon.surface,
         model,
         center: { x: model[12], y: model[13], z: model[14] },
+        radius: 1,
         slot: 0,
         layer: icon.source.layer,
         cast: false,
@@ -1534,10 +1565,39 @@ export class WebGLRenderer {
     return calls;
   }
 
+  private invalidateTexCache(): void {
+    this.activeTexUnit = -1;
+    this.boundTex2D.fill(null);
+  }
+
   private bindTex(unit: number, target: number, tex: WebGLTexture | null): void {
     const gl = this.gl;
-    gl.activeTexture(gl.TEXTURE0 + unit);
+    if (target === gl.TEXTURE_2D && unit >= 0 && unit < this.boundTex2D.length) {
+      if (this.boundTex2D[unit] === tex) return;
+      if (this.activeTexUnit !== unit) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        this.activeTexUnit = unit;
+      }
+      gl.bindTexture(target, tex);
+      this.boundTex2D[unit] = tex;
+      return;
+    }
+    if (this.activeTexUnit !== unit) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      this.activeTexUnit = unit;
+    }
     gl.bindTexture(target, tex);
+  }
+
+  private newPassState(): PassDrawState {
+    return {
+      lastSurface: null,
+      lastReceiveShadows: null,
+      lastFrontCw: null,
+      lastCull: null,
+      lastBlendKey: null,
+      lastDepthMask: null,
+    };
   }
 
   private setCameraUniforms(
@@ -1611,88 +1671,126 @@ export class WebGLRenderer {
     }
   }
 
-  private drawCall(call: RenderCall, frame: RenderFrame, depthOnly: boolean, skipShadows = false): number {
+  private drawCall(
+    call: RenderCall,
+    frame: RenderFrame,
+    depthOnly: boolean,
+    skipShadows = false,
+    state?: PassDrawState
+  ): number {
     const gl = this.gl;
     const prog = this.worldProg;
     const s = call.surface;
     const reversed = reversesWinding(call.model);
-    gl.frontFace(reversed ? gl.CW : gl.CCW);
-    if (s.cull === 0) {
-      gl.disable(gl.CULL_FACE);
-    } else {
-      gl.enable(gl.CULL_FACE);
-      gl.cullFace(s.cull === 1 ? gl.FRONT : gl.BACK);
+    if (!state || state.lastFrontCw !== reversed) {
+      gl.frontFace(reversed ? gl.CW : gl.CCW);
+      if (state) state.lastFrontCw = reversed;
     }
-    if (s.blend && !depthOnly) {
-      gl.enable(gl.BLEND);
-      gl.blendEquation(s.blendEquation);
-      gl.blendFuncSeparate(s.src, s.dst, s.srcAlpha, s.dstAlpha);
-    } else {
-      gl.disable(gl.BLEND);
+    if (!state || state.lastCull !== s.cull) {
+      if (s.cull === 0) {
+        gl.disable(gl.CULL_FACE);
+      } else {
+        gl.enable(gl.CULL_FACE);
+        gl.cullFace(s.cull === 1 ? gl.FRONT : gl.BACK);
+      }
+      if (state) state.lastCull = s.cull;
     }
-    gl.depthMask(depthOnly || s.depthWrite);
+    const wantBlend = s.blend && !depthOnly;
+    const blendKey = wantBlend ? `${s.blendEquation}:${s.src}:${s.dst}:${s.srcAlpha}:${s.dstAlpha}` : 'off';
+    if (!state || state.lastBlendKey !== blendKey) {
+      if (wantBlend) {
+        gl.enable(gl.BLEND);
+        gl.blendEquation(s.blendEquation);
+        gl.blendFuncSeparate(s.src, s.dst, s.srcAlpha, s.dstAlpha);
+      } else {
+        gl.disable(gl.BLEND);
+      }
+      if (state) state.lastBlendKey = blendKey;
+    }
+    const wantDepthMask = depthOnly || s.depthWrite;
+    if (!state || state.lastDepthMask !== wantDepthMask) {
+      gl.depthMask(wantDepthMask);
+      if (state) state.lastDepthMask = wantDepthMask;
+    }
 
     prog.setMat4('model', call.model);
-    prog.setMat3('normalMatrix', mat3InverseTranspose(call.model));
+    prog.setMat3('normalMatrix', mat3InverseTransposeInto(call.model, this.scratchNormalMat3));
     prog.setFloat('handedness', reversed ? -1 : 1);
-    prog.setInt('surfaceKind', s.kind);
-    prog.setFloat('displacement', s.displacement);
-    prog.setFloat('swellSpeed', s.swellSpeed);
-    prog.setBool('hasAlbedo', s.albedo !== null);
-    prog.setBool('alphaClip', s.clip);
-    prog.setFloat('cutoff', s.cutoff);
-    prog.setVec2('uvScale', s.uvScale.x, s.uvScale.y);
-    prog.setVec2('uvOffset', s.uvOffset.x, s.uvOffset.y);
 
-    let base = s.base;
-    let second = s.second;
-    if (call.player && s.kind === 1) {
-      const lin = srgbToLinear3(frame.playerColor.x, frame.playerColor.y, frame.playerColor.z);
-      base = { x: lin.x, y: lin.y, z: lin.z, w: 1 };
-      const mixR = mix(frame.playerColor.x, 1, this.playerLightness);
-      const mixG = mix(frame.playerColor.y, 1, this.playerLightness);
-      const mixB = mix(frame.playerColor.z, 1, this.playerLightness);
-      const secLin = srgbToLinear3(mixR, mixG, mixB);
-      second = { x: secLin.x, y: secLin.y, z: secLin.z, w: 1 };
+    const isDynamicPlayer = call.player && s.kind === 1;
+    const sameMaterial = Boolean(state && !depthOnly && !isDynamicPlayer && state.lastSurface === s);
+
+    if (!sameMaterial) {
+      prog.setInt('surfaceKind', s.kind);
+      prog.setFloat('displacement', s.displacement);
+      prog.setFloat('swellSpeed', s.swellSpeed);
+      prog.setBool('hasAlbedo', s.albedo !== null);
+      prog.setBool('alphaClip', s.clip);
+      prog.setFloat('cutoff', s.cutoff);
+      prog.setVec2('uvScale', s.uvScale.x, s.uvScale.y);
+      prog.setVec2('uvOffset', s.uvOffset.x, s.uvOffset.y);
+
+      let base = s.base;
+      let second = s.second;
+      if (isDynamicPlayer) {
+        const lin = srgbToLinear3(frame.playerColor.x, frame.playerColor.y, frame.playerColor.z);
+        base = { x: lin.x, y: lin.y, z: lin.z, w: 1 };
+        const mixR = mix(frame.playerColor.x, 1, this.playerLightness);
+        const mixG = mix(frame.playerColor.y, 1, this.playerLightness);
+        const mixB = mix(frame.playerColor.z, 1, this.playerLightness);
+        const secLin = srgbToLinear3(mixR, mixG, mixB);
+        second = { x: secLin.x, y: secLin.y, z: secLin.z, w: 1 };
+      }
+      prog.setVec4('baseColor', base.x, base.y, base.z, base.w);
+      this.bindTex(0, gl.TEXTURE_2D, s.albedo ?? this.whiteFallbackTex);
+
+      if (!depthOnly) {
+        prog.setVec4('secondColor', second.x, second.y, second.z, second.w);
+        const fres = isDynamicPlayer ? base : s.fresnel;
+        prog.setVec4('fresnelColor', fres.x, fres.y, fres.z, fres.w);
+        prog.setVec4('reflectColor', s.reflect.x, s.reflect.y, s.reflect.z, s.reflect.w);
+        prog.setVec4('emissionColor', s.lightEmission.x, s.lightEmission.y, s.lightEmission.z, s.lightEmission.w);
+        prog.setVec4('shallowColor', s.shallow.x, s.shallow.y, s.shallow.z, s.shallow.w);
+        prog.setVec4('deepColor', s.deep.x, s.deep.y, s.deep.z, s.deep.w);
+        prog.setBool('transparentSurface', s.blend);
+        prog.setFloat('metallic', s.metallic);
+        prog.setFloat('smoothness', s.smoothness);
+        prog.setFloat('normalStrength', s.normalStrength);
+        prog.setFloat('specSmoothnessFromAlpha', s.smoothnessFromAlpha);
+        prog.setFloat('fresnelPower', s.fresnelPower);
+        prog.setFloat('reflectIntensity', s.reflectIntensity);
+        prog.setFloat('reflectionSmoothness', s.reflectionSmoothness);
+        prog.setFloat('reflectionScale', s.reflectionScale);
+        prog.setFloat('textureBrightness', s.textureBrightness);
+        prog.setFloat('colorBrightness', s.colorBrightness);
+        prog.setFloat('waveSpeed', s.waveSpeed);
+        prog.setFloat('liquidDepth', s.liquidDepth);
+        prog.setFloat('edgeDistortion', s.edgeDistortion);
+        prog.setFloat('noiseScale', s.noiseScale);
+        prog.setFloat('liquidTiling', s.liquidTiling);
+        prog.setFloat('liquidSpeed', s.liquidSpeed);
+        prog.setFloat('occlusionStrength', s.occlusionStrength);
+        prog.setBool('hasNormal', s.normal !== null);
+        prog.setBool('hasMetal', s.metal !== null);
+        prog.setBool('hasEmission', s.emission !== null);
+        prog.setBool('hasOcclusion', s.occlusion !== null);
+        this.bindTex(1, gl.TEXTURE_2D, s.normal ?? this.whiteFallbackTex);
+        this.bindTex(2, gl.TEXTURE_2D, s.metal ?? this.whiteFallbackTex);
+        this.bindTex(3, gl.TEXTURE_2D, s.emission ?? this.whiteFallbackTex);
+        this.bindTex(7, gl.TEXTURE_2D, s.occlusion ?? this.whiteFallbackTex);
+      }
+
+      if (state) {
+        state.lastSurface = isDynamicPlayer ? null : s;
+      }
     }
-    prog.setVec4('baseColor', base.x, base.y, base.z, base.w);
-    this.bindTex(0, gl.TEXTURE_2D, s.albedo ?? this.whiteFallbackTex);
 
     if (!depthOnly) {
-      prog.setVec4('secondColor', second.x, second.y, second.z, second.w);
-      const fres = call.player && s.kind === 1 ? base : s.fresnel;
-      prog.setVec4('fresnelColor', fres.x, fres.y, fres.z, fres.w);
-      prog.setVec4('reflectColor', s.reflect.x, s.reflect.y, s.reflect.z, s.reflect.w);
-      prog.setVec4('emissionColor', s.lightEmission.x, s.lightEmission.y, s.lightEmission.z, s.lightEmission.w);
-      prog.setVec4('shallowColor', s.shallow.x, s.shallow.y, s.shallow.z, s.shallow.w);
-      prog.setVec4('deepColor', s.deep.x, s.deep.y, s.deep.z, s.deep.w);
-      prog.setBool('receiveShadows', !skipShadows && call.receive && s.receiveShadows);
-      prog.setBool('transparentSurface', s.blend);
-      prog.setFloat('metallic', s.metallic);
-      prog.setFloat('smoothness', s.smoothness);
-      prog.setFloat('normalStrength', s.normalStrength);
-      prog.setFloat('specSmoothnessFromAlpha', s.smoothnessFromAlpha);
-      prog.setFloat('fresnelPower', s.fresnelPower);
-      prog.setFloat('reflectIntensity', s.reflectIntensity);
-      prog.setFloat('reflectionSmoothness', s.reflectionSmoothness);
-      prog.setFloat('reflectionScale', s.reflectionScale);
-      prog.setFloat('textureBrightness', s.textureBrightness);
-      prog.setFloat('colorBrightness', s.colorBrightness);
-      prog.setFloat('waveSpeed', s.waveSpeed);
-      prog.setFloat('liquidDepth', s.liquidDepth);
-      prog.setFloat('edgeDistortion', s.edgeDistortion);
-      prog.setFloat('noiseScale', s.noiseScale);
-      prog.setFloat('liquidTiling', s.liquidTiling);
-      prog.setFloat('liquidSpeed', s.liquidSpeed);
-      prog.setFloat('occlusionStrength', s.occlusionStrength);
-      prog.setBool('hasNormal', s.normal !== null);
-      prog.setBool('hasMetal', s.metal !== null);
-      prog.setBool('hasEmission', s.emission !== null);
-      prog.setBool('hasOcclusion', s.occlusion !== null);
-      this.bindTex(1, gl.TEXTURE_2D, s.normal ?? this.whiteFallbackTex);
-      this.bindTex(2, gl.TEXTURE_2D, s.metal ?? this.whiteFallbackTex);
-      this.bindTex(3, gl.TEXTURE_2D, s.emission ?? this.whiteFallbackTex);
-      this.bindTex(7, gl.TEXTURE_2D, s.occlusion ?? this.whiteFallbackTex);
+      const wantReceive = !skipShadows && call.receive && s.receiveShadows;
+      if (!state || state.lastReceiveShadows !== wantReceive) {
+        prog.setBool('receiveShadows', wantReceive);
+        if (state) state.lastReceiveShadows = wantReceive;
+      }
     }
 
     return call.mesh.draw(call.slot);
@@ -1744,7 +1842,7 @@ export class WebGLRenderer {
         const cx = Math.abs(nearCorner.x / nearCorner.w);
         const cy = Math.abs(nearCorner.y / nearCorner.w);
         center = frame.player;
-        extent = Math.ceil(Math.max(40, Math.hypot(cx, cy) * 1.45) * 16) / 16;
+        extent = Math.ceil(clamp(Math.hypot(cx, cy) * 1.12, 32, 72) * 16) / 16;
       } else {
         const start = index === 0 ? nearDistance : this.shadowEnds[index - 1];
         const end = this.shadowEnds[index];
@@ -1778,29 +1876,87 @@ export class WebGLRenderer {
       this.shadowSlopeBias[index] = texel / zSpan;
 
       gl.viewport(tile * (index % 2), tile * Math.floor(index / 2), tile, tile);
-      const shadowCam: CameraDesc = {
-        view,
-        projection,
-        position: eye,
-        forward: { x: -this.lightDirection.x, y: -this.lightDirection.y, z: -this.lightDirection.z },
-        clear: { x: 0, y: 0, z: 0, w: 1 },
-        mask: camera.mask,
-        clearFlags: 0,
-        fov: camera.fov,
-        orthographic: true,
-      };
-      this.setCameraUniforms(shadowCam, this.shadowTarget, frame, true, activeShadowCount, false);
-      this.worldProg.setFloat('casterDepthBias', this.settings.shadowBias * texel);
-      this.worldProg.setFloat('casterNormalBias', this.settings.shadowNormalBias * texel);
+      const shadowDepthBias = this.settings.shadowBias * texel;
+      const shadowNormalBias = this.settings.shadowNormalBias * texel;
+      const distantTinySkip = camera.orthographic && extent > 48;
+      const distantDistSq = (extent * 0.75) * (extent * 0.75);
 
+      const opaqueCasters: RenderCall[] = [];
+      const specialCasters: RenderCall[] = [];
       for (const call of calls) {
         if (
-          call.cast &&
-          (camera.mask & (1 << call.layer)) !== 0 &&
-          (!call.surface.blend || call.surface.clip || call.surface.needsDepth) &&
-          visibleInFrustum(call.mesh, mat4Mul(lp, call.model), 0.1)
+          !call.cast ||
+          (camera.mask & (1 << call.layer)) === 0 ||
+          (call.surface.blend && !call.surface.clip && !call.surface.needsDepth)
         ) {
-          this.drawCall(call, frame, true, false);
+          continue;
+        }
+        if (distantTinySkip && call.radius < 1.25 && !call.player) {
+          const dx = call.center.x - frame.player.x;
+          const dy = call.center.y - frame.player.y;
+          const dz = call.center.z - frame.player.z;
+          if (dx * dx + dy * dy + dz * dz > distantDistSq) continue;
+        }
+        if (!visibleInFrustum(call.mesh, mat4Mul(lp, call.model), 0.1)) continue;
+        if (call.surface.clip || call.surface.kind === 4) {
+          specialCasters.push(call);
+        } else {
+          opaqueCasters.push(call);
+        }
+      }
+
+      if (opaqueCasters.length > 0) {
+        const sp = this.shadowProg;
+        sp.use();
+        gl.disable(gl.BLEND);
+        gl.depthMask(true);
+        sp.setMat4('viewProjection', lp);
+        sp.setVec3('lightDirection', this.lightDirection.x, this.lightDirection.y, this.lightDirection.z);
+        sp.setFloat('casterDepthBias', shadowDepthBias);
+        sp.setFloat('casterNormalBias', shadowNormalBias);
+        let lastFrontCw: boolean | null = null;
+        let lastCull: number | null = null;
+        for (const call of opaqueCasters) {
+          const reversed = reversesWinding(call.model);
+          if (lastFrontCw !== reversed) {
+            gl.frontFace(reversed ? gl.CW : gl.CCW);
+            lastFrontCw = reversed;
+          }
+          const cull = call.surface.cull;
+          if (lastCull !== cull) {
+            if (cull === 0) {
+              gl.disable(gl.CULL_FACE);
+            } else {
+              gl.enable(gl.CULL_FACE);
+              gl.cullFace(cull === 1 ? gl.FRONT : gl.BACK);
+            }
+            lastCull = cull;
+          }
+          sp.setMat4('model', call.model);
+          sp.setMat3('normalMatrix', mat3InverseTransposeInto(call.model, this.scratchNormalMat3));
+          call.mesh.draw(call.slot);
+          shadowCalls++;
+        }
+      }
+
+      if (specialCasters.length > 0) {
+        const shadowCam: CameraDesc = {
+          view,
+          projection,
+          position: eye,
+          forward: { x: -this.lightDirection.x, y: -this.lightDirection.y, z: -this.lightDirection.z },
+          clear: { x: 0, y: 0, z: 0, w: 1 },
+          mask: camera.mask,
+          clearFlags: 0,
+          fov: camera.fov,
+          orthographic: true,
+        };
+        this.setCameraUniforms(shadowCam, this.shadowTarget, frame, true, activeShadowCount, false);
+        this.worldProg.setFloat('casterDepthBias', shadowDepthBias);
+        this.worldProg.setFloat('casterNormalBias', shadowNormalBias);
+        const specialState = this.newPassState();
+        for (const call of specialCasters) {
+          this.drawCall(call, frame, true, false, specialState);
           shadowCalls++;
         }
       }
@@ -1867,13 +2023,17 @@ export class WebGLRenderer {
       const pb = passOf(b);
       if (pa !== pb) return pa - pb;
       if (a.queue !== b.queue) return a.queue - b.queue;
-      return a.blend ? distOf(second) - distOf(first) : distOf(first) - distOf(second);
+      if (a.blend) return distOf(second) - distOf(first);
+      if (a.id !== b.id) return a.id - b.id;
+      return distOf(first) - distOf(second);
     });
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
+    this.invalidateTexCache();
     this.setCameraUniforms(camera, target, frame, false, activeShadowCount, skipShadows);
 
+    const passState = this.newPassState();
     let depthCopied = false;
     let tris = 0;
     for (const call of visible) {
@@ -1881,7 +2041,7 @@ export class WebGLRenderer {
         target.copyDepth();
         depthCopied = true;
       }
-      tris += this.drawCall(call, frame, false, skipShadows);
+      tris += this.drawCall(call, frame, false, skipShadows, passState);
     }
     gl.depthMask(true);
     return { draws: visible.length, tris, eligible, culled: eligible - visible.length };
@@ -1895,6 +2055,7 @@ export class WebGLRenderer {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.BLEND);
+    this.invalidateTexCache();
     this.bloomProg.use();
     this.bloomProg.setInt('sourceImage', 0);
     this.bloomProg.setInt('distantImage', 1);
@@ -1948,6 +2109,7 @@ export class WebGLRenderer {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.BLEND);
+    this.invalidateTexCache();
 
     const prog = this.composeProg;
     prog.use();
@@ -2038,6 +2200,7 @@ export class WebGLRenderer {
     renderHeight = height
   ): void {
     if (this.gl.isContextLost()) return;
+    this.invalidateTexCache();
     const targetW = Math.max(1, Math.min(width, Math.floor(renderWidth)));
     const targetH = Math.max(1, Math.min(height, Math.floor(renderHeight)));
     this.mainTarget.resize(targetW, targetH, true);
@@ -2095,9 +2258,15 @@ export class WebGLRenderer {
       activeShadowCount,
       !this.debugFlags.shadowsEnabled
     );
-    const rMini = this.debugFlags.minimapEnabled
-      ? this.renderCamera(this.minimapTarget, miniCam, calls, frame, 1, true)
-      : { draws: 0, tris: 0, eligible: 0, culled: 0 };
+    let rMini = { draws: 0, tris: 0, eligible: 0, culled: 0 };
+    if (this.debugFlags.minimapEnabled && !frame.hideMinimap) {
+      const shouldRedrawMinimap = this.minimapDirty || this.minimapFrameCounter % 3 === 0;
+      this.minimapFrameCounter++;
+      if (shouldRedrawMinimap) {
+        rMini = this.renderCamera(this.minimapTarget, miniCam, calls, frame, 1, true);
+        this.minimapDirty = false;
+      }
+    }
     const glow = this.debugFlags.bloomEnabled ? this.renderBloom() : null;
     this.composite(
       this.mainTarget,
@@ -2165,6 +2334,7 @@ export class WebGLRenderer {
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    this.invalidateTexCache();
 
     const fit = canvasViewportFit(width, height);
     gl.enable(gl.SCISSOR_TEST);
@@ -2275,7 +2445,11 @@ export class WebGLRenderer {
   }
 
   setDebugFlags(next: Partial<RendererDebugFlags>): void {
+    const prevMap = this.debugFlags.minimapEnabled;
     this.debugFlags = { ...this.debugFlags, ...next };
+    if (!prevMap && this.debugFlags.minimapEnabled) {
+      this.minimapDirty = true;
+    }
   }
 
   getUploadStats(): {
