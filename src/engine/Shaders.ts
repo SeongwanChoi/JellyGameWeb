@@ -8,6 +8,16 @@ void main()
     gl_Position = vec4(triangle * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
+export const SKY_VERT = `#version 300 es
+precision highp float;
+out vec2 uv;
+void main()
+{
+    vec2 triangle = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    uv = triangle;
+    gl_Position = vec4(triangle * 2.0 - 1.0, 1.0, 1.0);
+}`;
+
 const NOISE_GLSL = `
 vec2 noiseDirection(vec2 p)
 {

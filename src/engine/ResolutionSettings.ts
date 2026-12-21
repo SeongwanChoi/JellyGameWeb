@@ -17,7 +17,7 @@ export const RESOLUTION_PRESETS: readonly ResolutionPresetOption[] = [
 const STORAGE_KEY = 'jelly_resolution_preset';
 const VALID_PRESETS = new Set<string>(RESOLUTION_PRESETS.map((p) => p.id));
 
-const INTEGRATED_OR_SOFTWARE_RE = /intel|uhd|hd graphics|iris|swiftshader|llvmpipe|software|microsoft basic|warp|mesa/i;
+const INTEGRATED_OR_SOFTWARE_RE = /intel|uhd|hd graphics|iris|radeon\(tm\)\s+graphics|amd\s+radeon\s+graphics|vega\s+\d+|swiftshader|llvmpipe|software|microsoft basic|warp|mesa/i;
 const DISCRETE_GPU_RE = /nvidia|geforce|rtx|gtx|radeon rx|arc\b/i;
 
 const PIXEL_BUDGETS: Record<Exclude<ResolutionPreset, 'auto' | 'native'>, number> = {

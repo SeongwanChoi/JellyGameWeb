@@ -30,7 +30,8 @@ import {
   type Vec3,
   type Vec4,
 } from './Math3D.ts';
-import { BLOOM_FRAG, COMPOSE_FRAG, SCREEN_VERT, SHADOW_FRAG, SHADOW_VERT, SKY_FRAG, SPRITE_FRAG, SPRITE_VERT, WORLD_FRAG, WORLD_VERT } from './Shaders.ts';
+import { BLOOM_FRAG, COMPOSE_FRAG, SCREEN_VERT, SHADOW_FRAG, SHADOW_VERT, SKY_FRAG, SKY_VERT, SPRITE_FRAG, SPRITE_VERT, WORLD_FRAG, WORLD_VERT } from './Shaders.ts';
+import { isIntegratedOrSoftwareGpu } from './ResolutionSettings.ts';
 import {
   convertMatrix,
   convertRotation,
@@ -103,6 +104,8 @@ export interface RendererDebugFlags {
   minimapEnabled: boolean;
 }
 
+export type ColorTargetFormat = 'R11F_G11F_B10F' | 'RGBA16F' | 'RGBA8';
+
 export interface RendererStats {
   drawCalls: number;
   shadowCalls: number;
@@ -111,6 +114,7 @@ export interface RendererStats {
   totalCalls: number;
   triangles: number;
   hdrEnabled: boolean;
+  hdrFormat: ColorTargetFormat;
   renderWidth: number;
   renderHeight: number;
   vramTexMB: number;
@@ -526,6 +530,19 @@ class GlProgram {
   }
 }
 
+function resolveGlColorFormat(
+  gl: WebGL2RenderingContext,
+  fmt: ColorTargetFormat
+): { internalFormat: number; format: number; type: number } {
+  if (fmt === 'R11F_G11F_B10F') {
+    return { internalFormat: gl.R11F_G11F_B10F, format: gl.RGB, type: gl.UNSIGNED_INT_10F_11F_11F_REV };
+  }
+  if (fmt === 'RGBA16F') {
+    return { internalFormat: gl.RGBA16F, format: gl.RGBA, type: gl.HALF_FLOAT };
+  }
+  return { internalFormat: gl.RGBA8, format: gl.RGBA, type: gl.UNSIGNED_BYTE };
+}
+
 class RenderTarget {
   readonly gl: WebGL2RenderingContext;
   readonly fbo: WebGLFramebuffer;
@@ -535,18 +552,21 @@ class RenderTarget {
   readonly copiedDepth: WebGLTexture;
   width = 0;
   height = 0;
+  private readonly colorInternalFormat: number;
   private readonly colorFormat: number;
   private readonly colorType: number;
 
-  constructor(gl: WebGL2RenderingContext, useHdr: boolean) {
+  constructor(gl: WebGL2RenderingContext, targetFormat: ColorTargetFormat) {
     this.gl = gl;
     this.fbo = gl.createFramebuffer()!;
     this.copiedDepthFbo = gl.createFramebuffer()!;
     this.color = gl.createTexture()!;
     this.depth = gl.createTexture()!;
     this.copiedDepth = gl.createTexture()!;
-    this.colorFormat = useHdr ? gl.RGBA16F : gl.RGBA8;
-    this.colorType = useHdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+    const resolved = resolveGlColorFormat(gl, targetFormat);
+    this.colorInternalFormat = resolved.internalFormat;
+    this.colorFormat = resolved.format;
+    this.colorType = resolved.type;
   }
 
   private allocTex(tex: WebGLTexture, internalFmt: number, fmt: number, type: number, w: number, h: number, nearest: boolean): void {
@@ -572,7 +592,7 @@ class RenderTarget {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.depth, 0);
 
     if (colorPass) {
-      this.allocTex(this.color, this.colorFormat, gl.RGBA, this.colorType, nextW, nextH, false);
+      this.allocTex(this.color, this.colorInternalFormat, this.colorFormat, this.colorType, nextW, nextH, false);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.color, 0);
       gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
 
@@ -610,15 +630,18 @@ class BloomTarget {
   readonly color: WebGLTexture;
   width = 0;
   height = 0;
+  private readonly colorInternalFormat: number;
   private readonly colorFormat: number;
   private readonly colorType: number;
 
-  constructor(gl: WebGL2RenderingContext, useHdr: boolean) {
+  constructor(gl: WebGL2RenderingContext, targetFormat: ColorTargetFormat) {
     this.gl = gl;
     this.fbo = gl.createFramebuffer()!;
     this.color = gl.createTexture()!;
-    this.colorFormat = useHdr ? gl.RGBA16F : gl.RGBA8;
-    this.colorType = useHdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+    const resolved = resolveGlColorFormat(gl, targetFormat);
+    this.colorInternalFormat = resolved.internalFormat;
+    this.colorFormat = resolved.format;
+    this.colorType = resolved.type;
   }
 
   bind(nextW: number, nextH: number): void {
@@ -629,7 +652,7 @@ class BloomTarget {
       this.height = nextH;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.color);
-      gl.texImage2D(gl.TEXTURE_2D, 0, this.colorFormat, nextW, nextH, 0, gl.RGBA, this.colorType, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, this.colorInternalFormat, nextW, nextH, 0, this.colorFormat, this.colorType, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -695,6 +718,8 @@ function visibleInFrustum(mesh: MeshBuffer, transform: Mat4, padding: number): b
 export class WebGLRenderer {
   readonly gl: WebGL2RenderingContext;
   readonly hdrEnabled: boolean;
+  readonly hdrFormat: ColorTargetFormat;
+  private readonly isIntegratedGpu: boolean;
   private readonly settings: VisualSettingsJson;
   private readonly map: VisualSettingsJson['minimap'];
   private readonly post: NonNullable<VisualSettingsJson['post']>;
@@ -779,6 +804,7 @@ export class WebGLRenderer {
     totalCalls: 0,
     triangles: 0,
     hdrEnabled: false,
+    hdrFormat: 'RGBA8',
     renderWidth: 0,
     renderHeight: 0,
     vramTexMB: 0,
@@ -792,11 +818,12 @@ export class WebGLRenderer {
   private constructor(
     gl: WebGL2RenderingContext,
     visual: VisualSettingsJson,
-    useHdr: boolean,
+    hdrFormat: ColorTargetFormat,
     assets: CatalogAssetJson[]
   ) {
     this.gl = gl;
-    this.hdrEnabled = useHdr;
+    this.hdrFormat = hdrFormat;
+    this.hdrEnabled = hdrFormat !== 'RGBA8';
     this.settings = visual;
     this.map = visual.minimap;
     this.post = visual.post ?? {};
@@ -805,19 +832,33 @@ export class WebGLRenderer {
 
     for (const a of assets) this.assetsById.set(a.id, a);
 
+    const debugExt = gl.getExtension('WEBGL_debug_renderer_info') as { UNMASKED_RENDERER_WEBGL?: number } | null;
+    if (debugExt && typeof debugExt.UNMASKED_RENDERER_WEBGL === 'number') {
+      const name = gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL);
+      if (typeof name === 'string' && name.length > 0) {
+        this.rendererName = name;
+      }
+    } else {
+      const fallbackName = gl.getParameter(gl.RENDERER);
+      if (typeof fallbackName === 'string' && fallbackName.length > 0) {
+        this.rendererName = fallbackName;
+      }
+    }
+    this.isIntegratedGpu = isIntegratedOrSoftwareGpu(this.rendererName);
+
     this.worldProg = new GlProgram(gl, WORLD_VERT, WORLD_FRAG, 'world');
     this.shadowProg = new GlProgram(gl, SHADOW_VERT, SHADOW_FRAG, 'shadow');
-    this.skyProg = new GlProgram(gl, SCREEN_VERT, SKY_FRAG, 'sky');
+    this.skyProg = new GlProgram(gl, SKY_VERT, SKY_FRAG, 'sky');
     this.bloomProg = new GlProgram(gl, SCREEN_VERT, BLOOM_FRAG, 'bloom');
     this.composeProg = new GlProgram(gl, SCREEN_VERT, COMPOSE_FRAG, 'compose');
     this.spriteProg = new GlProgram(gl, SPRITE_VERT, SPRITE_FRAG, 'sprite');
 
-    this.mainTarget = new RenderTarget(gl, useHdr);
-    this.minimapTarget = new RenderTarget(gl, useHdr);
-    this.shadowTarget = new RenderTarget(gl, false);
+    this.mainTarget = new RenderTarget(gl, hdrFormat);
+    this.minimapTarget = new RenderTarget(gl, hdrFormat);
+    this.shadowTarget = new RenderTarget(gl, 'RGBA8');
     this.pyramid = Array.from({ length: 6 }, () => ({
-      down: new BloomTarget(gl, useHdr),
-      up: new BloomTarget(gl, useHdr),
+      down: new BloomTarget(gl, hdrFormat),
+      up: new BloomTarget(gl, hdrFormat),
     }));
 
     this.emptyVao = gl.createVertexArray()!;
@@ -865,7 +906,8 @@ export class WebGLRenderer {
     for (const id of this.map.arrowIds) this.arrowIds.add(id);
 
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-    const shadowSize = clamp(visual.shadowResolution, 1, Math.min(maxTex, 2048));
+    const maxShadowRes = this.isIntegratedGpu ? 1024 : 2048;
+    const shadowSize = clamp(visual.shadowResolution, 1, Math.min(maxTex, maxShadowRes));
     this.shadowTarget.resize(shadowSize, shadowSize, false);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTarget.depth);
@@ -899,20 +941,47 @@ export class WebGLRenderer {
       };
     }
 
-    const debugExt = gl.getExtension('WEBGL_debug_renderer_info') as { UNMASKED_RENDERER_WEBGL?: number } | null;
-    if (debugExt && typeof debugExt.UNMASKED_RENDERER_WEBGL === 'number') {
-      const name = gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL);
-      if (typeof name === 'string' && name.length > 0) {
-        this.rendererName = name;
-      }
-    } else {
-      const fallbackName = gl.getParameter(gl.RENDERER);
-      if (typeof fallbackName === 'string' && fallbackName.length > 0) {
-        this.rendererName = fallbackName;
-      }
-    }
     this.lastStats.gpuTimerSupported = Boolean(this.gpuTimerExt);
     this.lastStats.rendererName = this.rendererName;
+    this.lastStats.hdrEnabled = this.hdrEnabled;
+    this.lastStats.hdrFormat = this.hdrFormat;
+  }
+
+  private static probeColorFormat(
+    gl: WebGL2RenderingContext,
+    hasFloatExt: boolean,
+    hasHalfFloatExt: boolean
+  ): ColorTargetFormat {
+    const canRenderTo = (fmt: ColorTargetFormat): boolean => {
+      const resolved = resolveGlColorFormat(gl, fmt);
+      const tex = gl.createTexture();
+      const fbo = gl.createFramebuffer();
+      if (!tex || !fbo) {
+        if (tex) gl.deleteTexture(tex);
+        if (fbo) gl.deleteFramebuffer(fbo);
+        return false;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, resolved.internalFormat, 1, 1, 0, resolved.format, resolved.type, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+      return status === gl.FRAMEBUFFER_COMPLETE;
+    };
+
+    if (hasFloatExt && canRenderTo('R11F_G11F_B10F')) {
+      return 'R11F_G11F_B10F';
+    }
+    if ((hasFloatExt || hasHalfFloatExt) && canRenderTo('RGBA16F')) {
+      return 'RGBA16F';
+    }
+    return 'RGBA8';
   }
 
   static async create(
@@ -950,10 +1019,10 @@ export class WebGLRenderer {
 
     const colorBufFloat = gl.getExtension('EXT_color_buffer_float');
     const colorBufHalf = gl.getExtension('EXT_color_buffer_half_float');
-    const useHdr = Boolean(colorBufFloat || colorBufHalf);
+    const hdrFormat = WebGLRenderer.probeColorFormat(gl, Boolean(colorBufFloat), Boolean(colorBufHalf));
 
     const catalogJson = await content.loadJson<{ assets: CatalogAssetJson[] }>('map-assets.json');
-    const renderer = new WebGLRenderer(gl, visual, useHdr, catalogJson.assets);
+    const renderer = new WebGLRenderer(gl, visual, hdrFormat, catalogJson.assets);
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     if (gl.isContextLost()) {
       throw new Error('WebGL2 셰이더 초기화 중 그래픽 컨텍스트가 유실되었습니다.');
@@ -1976,12 +2045,17 @@ export class WebGLRenderer {
     const gl = this.gl;
     target.bind();
     gl.depthMask(true);
+    gl.clearDepth(1.0);
     gl.clearColor(camera.clear.x, camera.clear.y, camera.clear.z, camera.clear.w);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     const matrix = mat4Mul(camera.projection, camera.view);
-    if (camera.clearFlags === 1 && this.hasSky && this.skyTexture) {
-      gl.disable(gl.DEPTH_TEST);
+    const hasSkyPass = camera.clearFlags === 1 && this.hasSky && this.skyTexture !== null;
+    const drawSkyIfNeeded = () => {
+      if (!hasSkyPass || !this.skyTexture) return;
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.depthMask(false);
       gl.disable(gl.CULL_FACE);
       gl.disable(gl.BLEND);
       this.skyProg.use();
@@ -1994,7 +2068,8 @@ export class WebGLRenderer {
       this.bindTex(6, gl.TEXTURE_CUBE_MAP, this.skyTexture);
       gl.bindVertexArray(this.emptyVao);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }
+      gl.depthMask(true);
+    };
 
     const visible: RenderCall[] = [];
     let eligible = 0;
@@ -2035,13 +2110,30 @@ export class WebGLRenderer {
 
     const passState = this.newPassState();
     let depthCopied = false;
+    let skyDrawn = false;
     let tris = 0;
     for (const call of visible) {
+      const pass = passOf(call.surface);
+      if (pass > 0 && !skyDrawn && hasSkyPass) {
+        drawSkyIfNeeded();
+        skyDrawn = true;
+        this.invalidateTexCache();
+        this.setCameraUniforms(camera, target, frame, false, activeShadowCount, skipShadows);
+        passState.lastSurface = null;
+        passState.lastReceiveShadows = null;
+        passState.lastFrontCw = null;
+        passState.lastCull = 0;
+        passState.lastBlendKey = 'off';
+        passState.lastDepthMask = true;
+      }
       if (call.surface.needsDepth && !depthCopied) {
         target.copyDepth();
         depthCopied = true;
       }
       tris += this.drawCall(call, frame, false, skipShadows, passState);
+    }
+    if (!skyDrawn && hasSkyPass) {
+      drawSkyIfNeeded();
     }
     gl.depthMask(true);
     return { draws: visible.length, tris, eligible, culled: eligible - visible.length };
@@ -2049,7 +2141,8 @@ export class WebGLRenderer {
 
   private renderBloom(): WebGLTexture | null {
     const gl = this.gl;
-    const count = clamp(this.post.bloomIterations ?? 0, 0, this.pyramid.length);
+    const maxIter = this.isIntegratedGpu ? 3 : this.pyramid.length;
+    const count = clamp(this.post.bloomIterations ?? 0, 0, Math.min(this.pyramid.length, maxIter));
     if (count === 0 || (this.post.bloomIntensity ?? 0) === 0) return null;
 
     gl.disable(gl.DEPTH_TEST);
@@ -2287,6 +2380,7 @@ export class WebGLRenderer {
       totalCalls: rMain.eligible,
       triangles: rMain.tris + rMini.tris,
       hdrEnabled: this.hdrEnabled,
+      hdrFormat: this.hdrFormat,
       renderWidth: targetW,
       renderHeight: targetH,
       vramTexMB: this.vramTexBytes / mb,
@@ -2314,6 +2408,7 @@ export class WebGLRenderer {
       totalCalls: 0,
       triangles: 0,
       hdrEnabled: this.hdrEnabled,
+      hdrFormat: this.hdrFormat,
       renderWidth: width,
       renderHeight: height,
       vramTexMB: this.vramTexBytes / mb,
@@ -2383,7 +2478,7 @@ export class WebGLRenderer {
   }
 
   private estimateRtBytes(): number {
-    const colorBpp = this.hdrEnabled ? 8 : 4;
+    const colorBpp = this.hdrFormat === 'RGBA16F' ? 8 : 4;
     let total = 0;
     if (this.mainTarget.width > 0) {
       total += this.mainTarget.width * this.mainTarget.height * (colorBpp + 8);
